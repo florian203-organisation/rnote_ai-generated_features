@@ -11,13 +11,6 @@
     </a>
 </div>
 
-# Official Rnote with extra AI generated Featurs
-
-Most of the new featured were generated with the help of AI. I have reviewed the code and tested it on my Microsoft Surface Pro 8 running CachyOS and GNOME 51.2. But I cannot guarantee that it will work on other systems or remain compatible with future updates.
-
-This software is provided without warranty. Use it at your own risk. To the extent permitted by law, I am not liable for any damage or data loss arising from its use.
-
-<br>
 
 # Rnote
 
