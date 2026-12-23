@@ -1,3 +1,9 @@
+> **Unofficial Rnote Surface edition**
+>
+> The `surface` branch contains AI-assisted pen and drawing changes based on Rnote 0.14.2.
+> See the [Surface features and Linux build instructions](surface/README.md).
+> Please keep issues and changes specific to this edition in this fork.
+
 <div align="center">
 <img src="https://raw.githubusercontent.com/flxzt/rnote/main/crates/rnote-ui/data/icons/scalable/apps/rnote.svg" width="300"></img>
 </div><br><br><br>
