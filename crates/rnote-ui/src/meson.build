@@ -58,6 +58,7 @@ rnote_ui_sources = files(
     'dialogs/export.rs',
     'dialogs/import.rs',
     'dialogs/mod.rs',
+    'dialogs/stroke_width.rs',
     'env.rs',
     'filetype.rs',
     'globals.rs',

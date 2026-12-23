@@ -62,6 +62,11 @@ pub(crate) fn handle_pointer_controller_event(
             trace!("canvas event ButtonPress - gdk_button: {gdk_button}, is_stylus: {is_stylus}");
 
             if is_stylus {
+                // The tip itself is already in contact at the press coordinates.
+                // A short stroke may move several pixels before the next motion.
+                if cfg!(target_os = "linux") && gdk_button == gdk::BUTTON_PRIMARY {
+                    pen_state = PenState::Down;
+                }
                 if gdk_button == gdk::BUTTON_PRIMARY
                     || gdk_button == gdk::BUTTON_SECONDARY
                     || gdk_button == gdk::BUTTON_MIDDLE
@@ -210,6 +215,7 @@ pub(crate) fn handle_pointer_controller_event(
                 PenState::Down => {
                     canvas.grab_focus();
                     canvas.enable_drawing_cursor(true);
+                    crate::ruler::prepare_stroke(canvas, element.pos);
 
                     let (ep, wf) = canvas.engine_mut().handle_pen_event(
                         PenEvent::Down {
@@ -446,7 +452,12 @@ pub(crate) fn retrieve_modifier_keys(modifier: gdk::ModifierType) -> HashSet<Mod
 }
 
 fn retrieve_pen_mode(event: &gdk::Event) -> Option<PenMode> {
-    let device_tool = event.device_tool()?;
+    let Some(device_tool) = event.device_tool() else {
+        return event
+            .device()
+            .filter(|d| d.source() == gdk::InputSource::Pen)
+            .map(|_| PenMode::Pen);
+    };
     match device_tool.tool_type() {
         gdk::DeviceToolType::Pen => Some(PenMode::Pen),
         gdk::DeviceToolType::Eraser => Some(PenMode::Eraser),

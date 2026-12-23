@@ -8,7 +8,9 @@ use crate::{Drawable, image};
 use p2d::bounding_volume::{Aabb, BoundingVolume};
 use rnote_compose::ext::AabbExt;
 use rnote_compose::shapes::Shapeable;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tracing::error;
+static NEXT_RENDER: AtomicU64 = AtomicU64::new(1);
 
 /// The tolerance where check between scale-factors are considered "equal".
 pub(crate) const RENDER_IMAGE_SCALE_TOLERANCE: f64 = 0.01;
@@ -30,6 +32,7 @@ impl Default for RenderCompState {
 #[derive(Debug, Clone)]
 pub struct RenderComponent {
     pub(super) state: RenderCompState,
+    request: u64,
     pub(super) images: Vec<Image>,
     #[cfg(feature = "ui")]
     pub(super) rendernodes: Vec<gtk4::gsk::RenderNode>,
@@ -39,6 +42,7 @@ impl Default for RenderComponent {
     fn default() -> Self {
         Self {
             state: RenderCompState::default(),
+            request: 0,
             images: vec![],
             #[cfg(feature = "ui")]
             rendernodes: vec![],
@@ -47,6 +51,12 @@ impl Default for RenderComponent {
 }
 
 impl StrokeStore {
+    pub(crate) fn render_request_current(&self, key: StrokeKey, request: u64) -> bool {
+        self.render_components
+            .get(key)
+            .is_some_and(|c| c.request == request)
+    }
+
     /// Rebuild the slotmap with empty render components with the keys returned from the stroke components.
     pub(crate) fn rebuild_render_components_slotmap(&mut self) {
         self.render_components = slotmap::SecondaryMap::new();
@@ -195,12 +205,15 @@ impl StrokeStore {
 
             // indicates that a task is now started rendering the stroke
             render_comp.state = RenderCompState::BusyRenderingInTask;
+            let request = NEXT_RENDER.fetch_add(1, Ordering::Relaxed);
+            render_comp.request = request;
 
             // Spawn a new thread for image rendering
             rayon::spawn(
                 move || match stroke.gen_images(viewport_extended, image_scale) {
                     Ok(images) => {
                         tasks_tx.send(EngineTask::UpdateStrokeWithImages {
+                            request,
                             key,
                             images,
                             image_scale,
@@ -291,6 +304,8 @@ impl StrokeStore {
 
                 // indicates that a task has now started to render the stroke
                 render_comp.state = RenderCompState::BusyRenderingInTask;
+                let request = NEXT_RENDER.fetch_add(1, Ordering::Relaxed);
+                render_comp.request = request;
                 let stroke = stroke.clone();
 
                 // Spawn a new thread for image rendering
@@ -298,6 +313,7 @@ impl StrokeStore {
                     move || match stroke.gen_images(viewport_extended, image_scale) {
                         Ok(images) => {
                             tasks_tx.send(EngineTask::UpdateStrokeWithImages {
+                                request,
                                 key,
                                 images,
                                 image_scale,

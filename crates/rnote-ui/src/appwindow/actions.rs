@@ -11,7 +11,7 @@ use p2d::bounding_volume::BoundingVolume;
 use rnote_compose::SplitOrder;
 use rnote_compose::penevent::ShortcutKey;
 use rnote_engine::engine::StrokeContent;
-use rnote_engine::ext::GraphenePointExt;
+use rnote_engine::ext::{GdkRGBAExt, GraphenePointExt};
 use rnote_engine::pens::PenStyle;
 use rnote_engine::strokes::resize::{ImageSizeOption, Resize};
 use rnote_engine::strokes::textstroke::TextAttribute;
@@ -86,6 +86,10 @@ impl RnAppWindow {
         self.add_action(&action_selection_duplicate);
         let action_selection_invert_color = gio::SimpleAction::new("selection-invert-color", None);
         self.add_action(&action_selection_invert_color);
+        let action_selection_color = gio::SimpleAction::new("selection-stroke-color", None);
+        self.add_action(&action_selection_color);
+        let action_selection_width = gio::SimpleAction::new("selection-stroke-width", None);
+        self.add_action(&action_selection_width);
         let action_selection_select_all = gio::SimpleAction::new("selection-select-all", None);
         self.add_action(&action_selection_select_all);
         let action_selection_deselect_all = gio::SimpleAction::new("selection-deselect-all", None);
@@ -467,6 +471,75 @@ impl RnAppWindow {
                 };
                 let widget_flags = canvas.engine_mut().duplicate_selection();
                 appwindow.handle_widget_flags(widget_flags, &canvas);
+            }
+        ));
+
+        // Open a separate modal chooser. It does not write to the drawing palette.
+        action_selection_width.connect_activate(clone!(
+            #[weak(rename_to=appwindow)]
+            self,
+            move |_, _| {
+                let Some(canvas) = appwindow.active_tab_canvas() else {
+                    return;
+                };
+                let Some(range) = canvas.engine_ref().selection_width_range() else {
+                    appwindow.overlays().dispatch_toast_text(
+                        "Wähle zuerst Stiftstriche oder Formen aus.",
+                        Some(std::time::Duration::from_secs(3)),
+                    );
+                    return;
+                };
+                glib::spawn_future_local(clone!(
+                    #[weak]
+                    appwindow,
+                    #[weak]
+                    canvas,
+                    async move {
+                        dialogs::stroke_width::choose(&appwindow, &canvas, range).await;
+                    }
+                ));
+            }
+        ));
+
+        action_selection_color.connect_activate(clone!(
+            #[weak(rename_to=appwindow)]
+            self,
+            move |_, _| {
+                let Some(canvas) = appwindow.active_tab_canvas() else {
+                    return;
+                };
+                let Some(color) = canvas.engine_ref().selection_stroke_color() else {
+                    appwindow.overlays().dispatch_toast_text(
+                        "Wähle zuerst Striche, Formen oder Text mit dem Lasso aus.",
+                        Some(std::time::Duration::from_secs(3)),
+                    );
+                    return;
+                };
+                glib::spawn_future_local(clone!(
+                    #[weak]
+                    appwindow,
+                    #[weak]
+                    canvas,
+                    async move {
+                        let chooser = gtk4::ColorDialog::builder()
+                            .title("Auswahl umfärben")
+                            .modal(true)
+                            .with_alpha(true)
+                            .build();
+                        let initial = gdk::RGBA::from_compose_color(color);
+                        if let Ok(chosen) = chooser
+                            .choose_rgba_future(Some(&appwindow), Some(&initial))
+                            .await
+                            && appwindow.active_tab_canvas().as_ref() == Some(&canvas)
+                        {
+                            let flags = canvas
+                                .engine_mut()
+                                .change_selection_stroke_colors(chosen.into_compose_color());
+                            appwindow.handle_widget_flags(flags, &canvas);
+                            appwindow.overlays().colorpicker().deselect_setters();
+                        }
+                    }
+                ));
             }
         ));
 

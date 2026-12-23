@@ -92,8 +92,8 @@
               </style>
               <child>
                 <object class="AdwActionRow" id="brushstyle_marker_row">
-                  <property name="title" translatable="yes">Marker</property>
-                  <property name="subtitle" translatable="yes">Mark underneath other strokes</property>
+                  <property name="title">Textmarker</property>
+                  <property name="subtitle">Schrift und Text mit 30 % Deckkraft markieren</property>
                   <child type="prefix">
                     <object class="GtkImage">
                       <property name="icon-name">pen-brush-style-marker-symbolic</property>

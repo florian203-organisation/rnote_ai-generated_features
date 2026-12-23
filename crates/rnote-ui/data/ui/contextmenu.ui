@@ -7,6 +7,14 @@
         <property name="has-arrow">false</property>
         <menu id="menu_model">
           <item>
+            <attribute name="label">Auswahl umfärben …</attribute>
+            <attribute name="action">win.selection-stroke-color</attribute>
+          </item>
+          <item>
+            <attribute name="label">Strichstärke ändern …</attribute>
+            <attribute name="action">win.selection-stroke-width</attribute>
+          </item>
+          <item>
             <attribute name="label" translatable="yes">_Copy</attribute>
             <attribute name="action">win.clipboard-copy</attribute>
           </item>

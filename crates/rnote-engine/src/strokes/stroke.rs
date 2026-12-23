@@ -205,6 +205,16 @@ impl Transformable for Stroke {
 }
 
 impl Stroke {
+    /// The editable outline or text color. Embedded images are never recolored.
+    pub(crate) fn selection_color(&self) -> Option<Color> {
+        match self {
+            Self::BrushStroke(s) => Some(s.style.stroke_color().unwrap_or(Color::TRANSPARENT)),
+            Self::ShapeStroke(s) => Some(s.style.stroke_color().unwrap_or(Color::TRANSPARENT)),
+            Self::TextStroke(s) => Some(s.text_style.color),
+            Self::BitmapImage(_) | Self::VectorImage(_) => None,
+        }
+    }
+
     /// The default offset in surface coords when importing a stroke.
     pub const IMPORT_OFFSET_DEFAULT: na::Vector2<f64> = na::vector![32.0, 32.0];
 

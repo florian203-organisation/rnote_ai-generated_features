@@ -2,6 +2,7 @@
 mod canvaslayout;
 pub(crate) mod imexport;
 mod input;
+pub(crate) mod node_drag;
 
 // Re-exports
 pub(crate) use canvaslayout::RnCanvasLayout;
@@ -256,6 +257,14 @@ mod imp {
                 #[upgrade_or]
                 glib::ControlFlow::Break,
                 move |_widget, _frame_clock| {
+                    if canvas.engine_mut().laser.tick() {
+                        canvas.queue_draw();
+                        if let Some(win) = canvas.root().and_downcast::<RnAppWindow>()
+                            && win.active_tab_canvas().as_ref() == Some(&canvas)
+                        {
+                            win.overlays().sync_laser(&canvas);
+                        }
+                    }
                     if canvas.engine_mut().animation.process_frame() {
                         let optimize_epd = canvas.engine_ref().optimize_epd();
                         canvas.engine_mut().handle_animation_frame();

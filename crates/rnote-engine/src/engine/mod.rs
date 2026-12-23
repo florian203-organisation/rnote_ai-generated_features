@@ -21,9 +21,11 @@ pub use strokecontent::StrokeContent;
 use crate::Image;
 use crate::document::Layout;
 use crate::pens::PenMode;
+use crate::pens::tools::LaserTool;
 use crate::pens::{Pen, PenStyle};
 use crate::store::StrokeKey;
 use crate::store::render_comp::{self, RenderCompState};
+use crate::strokes::Stroke;
 use crate::strokes::content::GeneratedContentImages;
 use crate::strokes::textstroke::{TextAttribute, TextStyle};
 use crate::{Camera, Document, PenHolder, StrokeStore};
@@ -84,6 +86,7 @@ pub struct EngineViewMut<'a> {
     #[cfg(feature = "ui")]
     pub audioplayer: &'a mut Option<crate::AudioPlayer>,
     pub animation: &'a mut Animation,
+    pub laser: &'a mut LaserTool,
 }
 
 /// Constructs an `EngineViewMut` from an identifier containing an `Engine` instance.
@@ -99,6 +102,7 @@ macro_rules! engine_view_mut {
             #[cfg(feature = "ui")]
             audioplayer: &mut $engine.audioplayer,
             animation: &mut $engine.animation,
+            laser: &mut $engine.laser,
         }
     };
 }
@@ -127,6 +131,8 @@ pub enum EngineTask {
     /// The state of the render component should be set **before** spawning a thread, generating images and sending this task,
     /// to avoid spawning large amounts of already outdated rendering tasks when checking the render component's state on resize/zooming, etc. .
     UpdateStrokeWithImages {
+        /// Only the latest render may supply the image after a point edit or undo.
+        request: u64,
         /// The stroke key.
         key: StrokeKey,
         /// The generated images.
@@ -196,6 +202,10 @@ pub struct Engine {
     audioplayer: Option<crate::AudioPlayer>,
     #[serde(skip)]
     pub animation: Animation,
+    #[serde(skip)]
+    pub laser: LaserTool,
+    #[serde(skip)]
+    direct_nodes: Option<crate::pens::Selector>,
     // the task sender. Must not be modified, only cloned.
     #[serde(skip)]
     tasks_tx: EngineTaskSender,
@@ -229,6 +239,8 @@ impl Default for Engine {
             #[cfg(feature = "ui")]
             audioplayer: None,
             animation: Animation::default(),
+            laser: LaserTool::default(),
+            direct_nodes: None,
             tasks_tx: EngineTaskSender(tasks_tx),
             tasks_rx: Some(EngineTaskReceiver(tasks_rx)),
             background_tile_image: None,
@@ -341,6 +353,8 @@ impl Engine {
 
     /// Imports an engine snapshot. A save file should always be loaded with this method.
     pub fn load_snapshot(&mut self, snapshot: EngineSnapshot) -> WidgetFlags {
+        self.direct_nodes = None;
+        self.laser = LaserTool::default();
         self.document = snapshot.document.extract_snapshot_data();
         self.camera = snapshot.camera.extract_snapshot_data();
         let mut widget_flags = self.store.import_from_snapshot(&snapshot)
@@ -365,6 +379,7 @@ impl Engine {
 
     /// Undo the latest changes.
     pub fn undo(&mut self, now: Instant) -> WidgetFlags {
+        self.direct_nodes = None;
         self.store.undo(now)
             | self.doc_resize_autoexpand()
             | self.current_pen_update_state()
@@ -373,6 +388,7 @@ impl Engine {
 
     /// Redo the latest changes.
     pub fn redo(&mut self, now: Instant) -> WidgetFlags {
+        self.direct_nodes = None;
         self.store.redo(now)
             | self.doc_resize_autoexpand()
             | self.current_pen_update_state()
@@ -389,6 +405,8 @@ impl Engine {
 
     // Clears the entire engine.
     pub fn clear(&mut self) -> WidgetFlags {
+        self.direct_nodes = None;
+        self.laser = LaserTool::default();
         self.store.clear() | self.current_pen_update_state() | self.return_to_origin(None)
     }
 
@@ -419,11 +437,14 @@ impl Engine {
 
         match task {
             EngineTask::UpdateStrokeWithImages {
+                request,
                 key,
                 images,
                 image_scale,
             } => {
-                if let Some(state) = self.store.render_comp_state(key) {
+                if self.store.render_request_current(key, request)
+                    && let Some(state) = self.store.render_comp_state(key)
+                {
                     match state {
                         RenderCompState::Complete | RenderCompState::ForViewport(_) => {
                             // The rendering was already regenerated in the meantime,
@@ -477,6 +498,50 @@ impl Engine {
         (widget_flags, quit)
     }
 
+    /// Start a temporary geometry preview without switching tools.
+    pub fn begin_node_drag(&mut self, pos: na::Vector2<f64>, touch: bool) -> bool {
+        use rnote_compose::penevent::PenProgress;
+        let busy = self.penholder.current_pen_progress() == PenProgress::InProgress;
+        let pen = self.penholder.current_pen_ref();
+        if self.direct_nodes.is_some() || (busy && !matches!(pen, Pen::Selector(_))) {
+            return false;
+        }
+        self.direct_nodes = crate::pens::Selector::direct_at(
+            &self.store,
+            pos,
+            self.camera.total_zoom(),
+            touch,
+            pen,
+        );
+        self.direct_nodes.is_some()
+    }
+
+    pub fn update_node_drag(&mut self, pos: na::Vector2<f64>) -> bool {
+        let Some(mut nodes) = self.direct_nodes.take() else {
+            return false;
+        };
+        nodes.node_down(pos, &mut engine_view_mut!(self));
+        self.direct_nodes = Some(nodes);
+        true
+    }
+
+    pub fn cancel_node_drag(&mut self) -> bool {
+        self.direct_nodes.take().is_some()
+    }
+
+    /// Commit only on a real release. A tap or cancelled pinch leaves no edit.
+    pub fn end_node_drag(&mut self, pos: na::Vector2<f64>) -> WidgetFlags {
+        let Some(mut nodes) = self.direct_nodes.take() else {
+            return WidgetFlags::default();
+        };
+        nodes.node_down(pos, &mut engine_view_mut!(self));
+        let mut flags = nodes.finish_node(&mut engine_view_mut!(self), Instant::now());
+        if flags.store_modified && matches!(self.penholder.current_pen_ref(), Pen::Selector(_)) {
+            flags |= self.current_pen_update_state();
+        }
+        flags
+    }
+
     /// Handle a pen event.
     pub fn handle_pen_event(
         &mut self,
@@ -484,6 +549,9 @@ impl Engine {
         pen_mode: Option<PenMode>,
         now: Instant,
     ) -> (EventPropagation, WidgetFlags) {
+        if matches!(event, PenEvent::Down { .. } | PenEvent::Cancel) {
+            self.direct_nodes = None;
+        }
         self.penholder
             .handle_pen_event(event, pen_mode, now, &mut engine_view_mut!(self))
     }
@@ -500,6 +568,7 @@ impl Engine {
 
     /// Change the pen style.
     pub fn change_pen_style(&mut self, new_style: PenStyle) -> WidgetFlags {
+        self.direct_nodes = None;
         self.penholder
             .change_style(new_style, &mut engine_view_mut!(self))
     }
@@ -527,6 +596,7 @@ impl Engine {
 
     /// Set the engine active or inactive.
     pub fn set_active(&mut self, active: bool) -> WidgetFlags {
+        self.direct_nodes = None;
         let mut widget_flags = WidgetFlags::default();
         if active {
             widget_flags |= self.reinstall_pen_current_style()
@@ -534,6 +604,8 @@ impl Engine {
                 | self.update_content_rendering_current_viewport();
             widget_flags.view_modified = true;
         } else {
+            self.laser
+                .release(Instant::now(), self.config.read().laser_delay());
             widget_flags |= self.clear_rendering() | self.penholder.deinit_current_pen();
         }
         widget_flags
@@ -737,8 +809,19 @@ impl Engine {
 
     pub fn set_doc_layout(&mut self, layout: Layout) -> WidgetFlags {
         if self.document.config.layout != layout {
+            let keep_pages = self.document.config.layout.is_paged() && layout.is_paged();
             self.document.config.layout = layout;
-            self.doc_resize_to_fit_content()
+            if keep_pages {
+                // Switching the margin on/off must not discard blank pages.
+                self.doc_resize_autoexpand()
+                    | WidgetFlags {
+                        resize: true,
+                        redraw: true,
+                        ..Default::default()
+                    }
+            } else {
+                self.doc_resize_to_fit_content()
+            }
         } else {
             self.doc_resize_autoexpand()
         }
@@ -805,9 +888,88 @@ impl Engine {
         self.store.selection_keys_unordered().is_empty()
     }
 
-    pub fn change_selection_stroke_colors(&mut self, stroke_color: Color) -> WidgetFlags {
+    pub fn selection_at_surface_point(&self, x: f64, y: f64) -> bool {
+        self.store.selection_bounds().is_some_and(|bounds| {
+            let b = self.camera.transform_bounds(bounds);
+            (b.mins.x - 4. ..=b.maxs.x + 4.).contains(&x)
+                && (b.mins.y - 4. ..=b.maxs.y + 4.).contains(&y)
+        })
+    }
+
+    pub fn selection_stroke_color(&self) -> Option<Color> {
         self.store
-            .change_stroke_colors(&self.store.selection_keys_as_rendered(), stroke_color)
+            .selection_keys_as_rendered()
+            .into_iter()
+            .find_map(|key| self.store.get_stroke_ref(key)?.selection_color())
+    }
+
+    /// Bounds of the editable widths. Text and embedded images have no pen width.
+    pub fn selection_width_range(&self) -> Option<(f64, f64)> {
+        self.store
+            .selection_keys_unordered()
+            .into_iter()
+            .filter_map(|key| match self.store.get_stroke_ref(key)? {
+                Stroke::BrushStroke(s) => Some(s.style.stroke_width()),
+                Stroke::ShapeStroke(s) => Some(s.style.stroke_width()),
+                _ => None,
+            })
+            .filter(|w| w.is_finite())
+            .map(|w| (w, w))
+            .reduce(|(lo, hi), (w, _)| (lo.min(w), hi.max(w)))
+    }
+
+    /// Change the paint only. Never transform centerlines, pen pressure or shape coordinates.
+    pub fn change_selection_width(&mut self, value: f64, percent: bool) -> WidgetFlags {
+        use crate::pens::pensconfig::BrushConfig;
+        if !value.is_finite() || value <= 0. || (percent && value == 100.) {
+            return WidgetFlags::default();
+        }
+        let mut changed = Vec::new();
+        for key in self.store.selection_keys_unordered() {
+            let old = match self.store.get_stroke_ref(key) {
+                Some(Stroke::BrushStroke(s)) => s.style.stroke_width(),
+                Some(Stroke::ShapeStroke(s)) => s.style.stroke_width(),
+                _ => continue,
+            };
+            let width = if percent { old * value / 100. } else { value }
+                .clamp(BrushConfig::STROKE_WIDTH_MIN, BrushConfig::STROKE_WIDTH_MAX);
+            if !width.is_finite() || (width - old).abs() < 1e-8 {
+                continue;
+            }
+            match self.store.get_stroke_mut(key) {
+                Some(Stroke::BrushStroke(s)) => s.style.set_stroke_width(width),
+                Some(Stroke::ShapeStroke(s)) => s.style.set_stroke_width(width),
+                _ => continue,
+            }
+            changed.push(key);
+        }
+        if changed.is_empty() {
+            return WidgetFlags::default();
+        }
+        self.store.update_geometry_for_strokes(&changed);
+        self.current_pen_update_state()
+            | self.record(Instant::now())
+            | self.update_content_rendering_current_viewport()
+            | WidgetFlags {
+                redraw: true,
+                store_modified: true,
+                ..Default::default()
+            }
+    }
+
+    pub fn change_selection_stroke_colors(&mut self, stroke_color: Color) -> WidgetFlags {
+        // Keep images and unchanged strokes out of the undo transaction.
+        let mut keys = self.store.selection_keys_as_rendered();
+        keys.retain(|&key| {
+            self.store
+                .get_stroke_ref(key)
+                .and_then(|s| s.selection_color())
+                .is_some_and(|c| !c.approx_eq_f32(self.store.selection_paint(key, stroke_color)))
+        });
+        if keys.is_empty() {
+            return WidgetFlags::default();
+        }
+        self.store.change_stroke_colors(&keys, stroke_color)
             | self.record(Instant::now())
             | self.update_content_rendering_current_viewport()
     }

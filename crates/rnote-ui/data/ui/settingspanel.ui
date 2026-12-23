@@ -40,6 +40,28 @@
                   <object class="AdwPreferencesGroup">
                     <property name="title" translatable="yes">General</property>
                     <child>
+                      <object class="AdwSwitchRow" id="held_shape_snap_row">
+                        <property name="title">Winkel beim Gedrückthalten einrasten</property>
+                        <property name="subtitle">Mit dem Pinsel erkannte Formen bei bis zu 5° Abweichung waagerecht oder senkrecht ausrichten. Das Formenwerkzeug bleibt unverändert.</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="AdwSpinRow" id="laser_delay_row">
+                        <property name="title">Laserpointer · Anzeigedauer (Sekunden)</property>
+                        <property name="subtitle">Nach dem Abheben bleibt die Spur so lange sichtbar. Über das Schloss unten rechts kannst du sie festhalten.</property>
+                        <property name="digits">1</property>
+                        <property name="adjustment">
+                          <object class="GtkAdjustment">
+                            <property name="lower">0.5</property>
+                            <property name="upper">60</property>
+                            <property name="step-increment">0.5</property>
+                            <property name="page-increment">5</property>
+                            <property name="value">1.5</property>
+                          </object>
+                        </property>
+                      </object>
+                    </child>
+                    <child>
                       <object class="AdwSwitchRow" id="general_autosave_row">
                         <property name="title" translatable="yes">Autosave</property>
                         <property name="subtitle" translatable="yes">Enable or disable autosave</property>
@@ -125,6 +147,35 @@ gets disabled.</property>
                             </child>
                           </object>
                         </child>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+                <child>
+                  <object class="AdwPreferencesGroup">
+                    <property name="title">Werkzeuge in der Leiste</property>
+                    <child>
+                      <object class="AdwSwitchRow" id="show_marker_row">
+                        <property name="title">Textmarker</property>
+                        <property name="active">true</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="AdwSwitchRow" id="show_laser_row">
+                        <property name="title">Laserpointer</property>
+                        <property name="active">true</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="AdwSwitchRow" id="show_ruler_row">
+                        <property name="title">Lineal</property>
+                        <property name="active">true</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="AdwSwitchRow" id="show_sticker_row">
+                        <property name="title">Sticker</property>
+                        <property name="active">true</property>
                       </object>
                     </child>
                   </object>
@@ -308,6 +359,7 @@ gets disabled.</property>
                               <item translatable="yes">Continuous Vertical</item>
                               <item translatable="yes">Semi Infinite</item>
                               <item translatable="yes">Infinite</item>
+                              <item>Feste Seiten mit beschreibbarem Rand</item>
                             </items>
                           </object>
                         </property>

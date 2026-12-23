@@ -20,12 +20,25 @@ pub struct EngineConfig {
     pub optimize_epd: bool,
     #[serde(rename = "snap_positions")]
     pub snap_positions: bool,
+    /// Local lab preference, independent of the shaper and document settings.
+    #[serde(skip)]
+    pub disable_held_shape_snap: bool,
+    #[serde(skip)]
+    pub laser_delay_secs: Option<f64>,
     #[serde(skip)]
     pub visual_debug: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct EngineConfigShared(pub(crate) Arc<RwLock<EngineConfig>>);
+
+impl EngineConfig {
+    pub fn laser_delay(&self) -> std::time::Duration {
+        self.laser_delay_secs
+            .map(|s| std::time::Duration::from_secs_f64(s.clamp(0.5, 60.0)))
+            .unwrap_or(crate::pens::tools::LaserTool::DEFAULT_DELAY)
+    }
+}
 
 impl From<EngineConfig> for EngineConfigShared {
     fn from(value: EngineConfig) -> Self {

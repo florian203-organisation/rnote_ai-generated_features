@@ -125,6 +125,10 @@ impl Camera {
         let total_zoom = self.total_zoom();
 
         let (h_lower, h_upper) = match doc.config.layout {
+            Layout::FixedWithMargin => (
+                doc.x * total_zoom - 192.,
+                (doc.x + doc.width) * total_zoom + 192.,
+            ),
             Layout::FixedSize | Layout::ContinuousVertical => (
                 doc.x * total_zoom - Self::OVERSHOOT_HORIZONTAL,
                 (doc.x + doc.width) * total_zoom + Self::OVERSHOOT_HORIZONTAL,
@@ -136,6 +140,10 @@ impl Camera {
             Layout::Infinite => (doc.x * total_zoom, (doc.x + doc.width) * total_zoom),
         };
         let (v_lower, v_upper) = match doc.config.layout {
+            Layout::FixedWithMargin => (
+                doc.y * total_zoom - 192.,
+                (doc.y + doc.height) * total_zoom + 192.,
+            ),
             Layout::FixedSize | Layout::ContinuousVertical => (
                 doc.y * total_zoom - Self::OVERSHOOT_VERTICAL,
                 (doc.y + doc.height) * total_zoom + Self::OVERSHOOT_VERTICAL,
@@ -147,6 +155,22 @@ impl Camera {
             Layout::Infinite => (doc.y * total_zoom, (doc.y + doc.height) * total_zoom),
         };
 
+        // During zoom the usual 96 screen pixels can be too small to
+        // revisit an earlier note. Keep that ink reachable, with clearance.
+        if doc.config.layout.writable_margin()
+            && let Some(ink) = doc.margin_ink
+        {
+            return (
+                na::vector![
+                    h_lower.min(ink.mins.x * total_zoom - 24.),
+                    v_lower.min(ink.mins.y * total_zoom - 24.)
+                ],
+                na::vector![
+                    h_upper.max(ink.maxs.x * total_zoom + 24.),
+                    v_upper.max(ink.maxs.y * total_zoom + 24.)
+                ],
+            );
+        }
         (na::vector![h_lower, v_lower], na::vector![h_upper, v_upper])
     }
 

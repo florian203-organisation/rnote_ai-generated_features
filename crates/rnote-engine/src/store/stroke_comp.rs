@@ -17,6 +17,22 @@ use tracing::error;
 
 /// Systems that are related to the stroke components.
 impl StrokeStore {
+    // A palette swatch is usually opaque. Recoloring a lab highlight must
+    // leave the underlying content readable, also for mixed lasso selections.
+    pub(crate) fn selection_paint(&self, key: StrokeKey, mut color: Color) -> Color {
+        use crate::pens::pensconfig::BrushConfig;
+        if self
+            .chrono_components
+            .get(key)
+            .is_some_and(|c| c.layer == BrushConfig::MARKER_LAYER)
+            && let Some(old) = self.get_stroke_ref(key).and_then(|s| s.selection_color())
+            && old.a <= BrushConfig::MARKER_ALPHA
+        {
+            color.a = color.a.min(BrushConfig::MARKER_ALPHA);
+        }
+        color
+    }
+
     /// Gets a immutable reference to a stroke.
     pub(crate) fn get_stroke_ref(&self, key: StrokeKey) -> Option<&Stroke> {
         self.stroke_components.get(key).map(|stroke| &**stroke)
@@ -268,6 +284,7 @@ impl StrokeStore {
         }
 
         keys.iter().for_each(|&key| {
+            let color = self.selection_paint(key, color);
             if let Some(stroke) = Arc::make_mut(&mut self.stroke_components)
                 .get_mut(key)
                 .map(Arc::make_mut)
@@ -688,26 +705,29 @@ impl StrokeStore {
     }
 
     pub(crate) fn fetch_stroke_content(&self, keys: &[StrokeKey]) -> StrokeContent {
-        let strokes = keys
-            .iter()
-            .filter_map(|k| self.stroke_components.get(*k).cloned())
-            .collect();
-
-        StrokeContent::default().with_strokes(strokes)
+        let mut content = StrokeContent::default();
+        for &key in keys {
+            if let Some(stroke) = self.stroke_components.get(key) {
+                let layer = self
+                    .chrono_components
+                    .get(key)
+                    .map(|c| c.layer)
+                    .unwrap_or_else(|| stroke.extract_default_layer());
+                content.strokes.push(stroke.clone());
+                content.layers.push(layer);
+            }
+        }
+        content
     }
 
     /// Cut the strokes for the given keys and return them as stroke content.
     pub(crate) fn cut_stroke_content(&mut self, keys: &[StrokeKey]) -> StrokeContent {
-        let strokes = keys
-            .iter()
-            .filter_map(|k| {
-                self.set_selected(*k, false);
-                self.set_trashed(*k, true);
-                self.stroke_components.get(*k).cloned()
-            })
-            .collect();
-
-        StrokeContent::default().with_strokes(strokes)
+        let content = self.fetch_stroke_content(keys);
+        for &key in keys {
+            self.set_selected(key, false);
+            self.set_trashed(key, true);
+        }
+        content
     }
 
     /// Paste the clipboard content as a selection.
@@ -732,9 +752,11 @@ impl StrokeStore {
         clipboard_content
             .strokes
             .into_iter()
-            .map(|s| {
+            .enumerate()
+            .map(|(i, s)| {
                 let offset = s.bounds().mins.coords - clipboard_bounds.mins.coords;
-                let key = self.insert_stroke((*s).clone(), None);
+                let layer = clipboard_content.layers.get(i).copied();
+                let key = self.insert_stroke((*s).clone(), layer);
                 // position strokes without resizing
                 self.set_stroke_pos(key, pos);
                 self.translate_strokes(&[key], offset);

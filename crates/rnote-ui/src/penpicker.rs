@@ -4,7 +4,26 @@ use gtk4::{
     Button, CompositeTemplate, TemplateChild, ToggleButton, Widget, glib, glib::clone, prelude::*,
     subclass::prelude::*,
 };
-use rnote_engine::pens::PenStyle;
+use rnote_engine::pens::{
+    PenStyle,
+    pensconfig::{brushconfig::BrushStyle, toolsconfig::ToolStyle},
+};
+use std::cell::Cell;
+
+pub(crate) fn lab_file(name: &str) -> anyhow::Result<std::path::PathBuf> {
+    let path = if cfg!(test) {
+        glib::user_config_dir().join(name)
+    } else {
+        let binary = std::env::current_exe()?;
+        anyhow::ensure!(
+            binary.file_name().and_then(|n| n.to_str()) == Some("Rnote-Labortest"),
+            "Kein Labortest-Profil"
+        );
+        binary.with_file_name(name)
+    };
+    anyhow::ensure!(!path.is_symlink(), "Ungültiger Pfad für {name}");
+    Ok(path)
+}
 
 mod imp {
     use super::*;
@@ -14,6 +33,17 @@ mod imp {
     pub(crate) struct RnPenPicker {
         #[template_child]
         pub(crate) brush_toggle: TemplateChild<ToggleButton>,
+        #[template_child]
+        pub(crate) marker_toggle: TemplateChild<ToggleButton>,
+        #[template_child]
+        pub(crate) laser_toggle: TemplateChild<ToggleButton>,
+        #[template_child]
+        pub(crate) ruler_toggle: TemplateChild<ToggleButton>,
+        #[template_child]
+        pub(crate) sticker_button: TemplateChild<gtk4::MenuButton>,
+        pub(crate) syncing: Cell<bool>,
+        pub(crate) last_brush: Cell<BrushStyle>,
+        pub(crate) last_tool: Cell<ToolStyle>,
         #[template_child]
         pub(crate) shaper_toggle: TemplateChild<ToggleButton>,
         #[template_child]
@@ -74,8 +104,16 @@ impl RnPenPicker {
         glib::Object::new()
     }
 
-    pub(crate) fn brush_toggle(&self) -> ToggleButton {
-        self.imp().brush_toggle.get()
+    pub(crate) fn sync_brush(&self, style: BrushStyle) {
+        let imp = self.imp();
+        imp.syncing.set(true);
+        if style == BrushStyle::Marker {
+            imp.marker_toggle.set_active(true);
+        } else {
+            imp.last_brush.set(style);
+            imp.brush_toggle.set_active(true);
+        }
+        imp.syncing.set(false);
     }
 
     pub(crate) fn shaper_toggle(&self) -> ToggleButton {
@@ -94,8 +132,16 @@ impl RnPenPicker {
         self.imp().selector_toggle.get()
     }
 
-    pub(crate) fn tools_toggle(&self) -> ToggleButton {
-        self.imp().tools_toggle.get()
+    pub(crate) fn sync_tool(&self, style: ToolStyle) {
+        let imp = self.imp();
+        imp.syncing.set(true);
+        if style == ToolStyle::Laser {
+            imp.laser_toggle.set_active(true);
+        } else {
+            imp.last_tool.set(style);
+            imp.tools_toggle.set_active(true);
+        }
+        imp.syncing.set(false);
     }
 
     pub(crate) fn undo_button(&self) -> Button {
@@ -109,15 +155,34 @@ impl RnPenPicker {
     pub(crate) fn init(&self, appwindow: &RnAppWindow) {
         let imp = self.imp();
 
-        imp.brush_toggle.connect_toggled(clone!(
-            #[weak]
-            appwindow,
-            move |brush_toggle| {
-                if brush_toggle.is_active() {
-                    appwindow.set_pen_style(PenStyle::Brush);
+        crate::stickers::setup(&imp.sticker_button, appwindow);
+        imp.ruler_toggle
+            .bind_property("active", &appwindow.overlays().ruler(), "visible")
+            .sync_create()
+            .build();
+        for (button, marker) in [(&imp.brush_toggle, false), (&imp.marker_toggle, true)] {
+            button.connect_toggled(clone!(
+                #[weak]
+                appwindow,
+                #[weak(rename_to=picker)]
+                self,
+                move |button| {
+                    if button.is_active() && !picker.imp().syncing.get() {
+                        let style = if marker {
+                            BrushStyle::Marker
+                        } else {
+                            picker.imp().last_brush.get()
+                        };
+                        appwindow
+                            .overlays()
+                            .penssidebar()
+                            .brush_page()
+                            .set_brush_style(style);
+                        appwindow.set_pen_style(PenStyle::Brush);
+                    }
                 }
-            }
-        ));
+            ));
+        }
 
         imp.shaper_toggle.connect_toggled(clone!(
             #[weak]
@@ -159,14 +224,28 @@ impl RnPenPicker {
             }
         ));
 
-        imp.tools_toggle.get().connect_toggled(clone!(
-            #[weak]
-            appwindow,
-            move |tools_toggle| {
-                if tools_toggle.is_active() {
-                    appwindow.set_pen_style(PenStyle::Tools);
+        for (button, laser) in [(&imp.tools_toggle, false), (&imp.laser_toggle, true)] {
+            button.connect_toggled(clone!(
+                #[weak]
+                appwindow,
+                #[weak(rename_to=picker)]
+                self,
+                move |button| {
+                    if button.is_active() && !picker.imp().syncing.get() {
+                        let style = if laser {
+                            ToolStyle::Laser
+                        } else {
+                            picker.imp().last_tool.get()
+                        };
+                        appwindow
+                            .overlays()
+                            .penssidebar()
+                            .tools_page()
+                            .set_tool_style(style);
+                        appwindow.set_pen_style(PenStyle::Tools);
+                    }
                 }
-            }
-        ));
+            ));
+        }
     }
 }

@@ -133,6 +133,12 @@ impl RnToolsPage {
                     .pens_config
                     .tools_config
                     .style = ToolStyle::VerticalSpace;
+                if appwindow.pen_style() == rnote_engine::pens::PenStyle::Tools {
+                    appwindow
+                        .overlays()
+                        .penpicker()
+                        .sync_tool(ToolStyle::VerticalSpace);
+                }
 
                 if let Some(canvas) = appwindow.active_tab_canvas() {
                     let widget_flags = canvas.engine_mut().reinstall_pen_current_style();
@@ -154,6 +160,12 @@ impl RnToolsPage {
                     .pens_config
                     .tools_config
                     .style = ToolStyle::OffsetCamera;
+                if appwindow.pen_style() == rnote_engine::pens::PenStyle::Tools {
+                    appwindow
+                        .overlays()
+                        .penpicker()
+                        .sync_tool(ToolStyle::OffsetCamera);
+                }
 
                 if let Some(canvas) = appwindow.active_tab_canvas() {
                     let widget_flags = canvas.engine_mut().reinstall_pen_current_style();
@@ -175,6 +187,9 @@ impl RnToolsPage {
                     .pens_config
                     .tools_config
                     .style = ToolStyle::Zoom;
+                if appwindow.pen_style() == rnote_engine::pens::PenStyle::Tools {
+                    appwindow.overlays().penpicker().sync_tool(ToolStyle::Zoom);
+                }
 
                 if let Some(canvas) = appwindow.active_tab_canvas() {
                     let widget_flags = canvas.engine_mut().reinstall_pen_current_style();
@@ -196,6 +211,9 @@ impl RnToolsPage {
                     .pens_config
                     .tools_config
                     .style = ToolStyle::Laser;
+                if appwindow.pen_style() == rnote_engine::pens::PenStyle::Tools {
+                    appwindow.overlays().penpicker().sync_tool(ToolStyle::Laser);
+                }
 
                 if let Some(canvas) = appwindow.active_tab_canvas() {
                     let widget_flags = canvas.engine_mut().reinstall_pen_current_style();

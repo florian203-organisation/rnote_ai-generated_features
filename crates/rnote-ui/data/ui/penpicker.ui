@@ -23,6 +23,15 @@
           </object>
         </child>
         <child>
+          <object class="GtkToggleButton" id="marker_toggle">
+            <property name="icon-name">lab-marker-symbolic</property>
+            <property name="tooltip-text">Textmarker · 30 % Deckkraft</property>
+            <property name="group">brush_toggle</property>
+            <property name="hexpand">true</property>
+            <style><class name="flat" /></style>
+          </object>
+        </child>
+        <child>
           <object class="GtkToggleButton" id="shaper_toggle">
             <property name="icon_name">pen-shaper-symbolic</property>
             <property name="tooltip_text" translatable="yes">Shaper</property>
@@ -64,6 +73,29 @@
             <style>
               <class name="flat" />
             </style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkToggleButton" id="laser_toggle">
+            <property name="icon-name">pen-tools-laser-symbolic</property>
+            <property name="tooltip-text">Laserpointer · temporär zeichnen</property>
+            <property name="group">brush_toggle</property>
+            <property name="hexpand">true</property>
+            <style><class name="flat" /></style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkToggleButton" id="ruler_toggle">
+            <property name="icon-name">lab-ruler-symbolic</property>
+            <property name="tooltip-text">Lineal · Mitte zum Schieben, Enden zum Drehen</property>
+            <style><class name="flat" /></style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkMenuButton" id="sticker_button">
+            <property name="icon-name">lab-sticker-symbolic</property>
+            <property name="tooltip-text">Sticker · Auswahl speichern oder Sticker einfügen</property>
+            <style><class name="flat" /></style>
           </object>
         </child>
         <child>

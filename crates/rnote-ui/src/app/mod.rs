@@ -27,11 +27,26 @@ mod imp {
     impl Default for RnApp {
         fn default() -> Self {
             let app_settings = gio::SettingsSchemaSource::default().and_then(|schema_source| {
-                Some(gio::Settings::new_full(
-                    &schema_source.lookup(config::APP_ID, true)?,
-                    None::<&gio::SettingsBackend>,
-                    None,
-                ))
+                // Start with the same brush and document defaults as the installed app.
+                // Keep all preference changes in this test process.
+                let schema = schema_source.lookup(config::APP_ID, true)?;
+                let original =
+                    gio::Settings::new_full(&schema, None::<&gio::SettingsBackend>, None);
+                let memory = gio::memory_settings_backend_new();
+                let preview = gio::Settings::new_full(&schema, Some(&memory), None);
+                for key in schema.list_keys() {
+                    if matches!(key.as_str(), "workspace-list" | "selected-workspace-index") {
+                        continue;
+                    }
+                    if let Some(value) = original.user_value(key.as_str()) {
+                        if let Err(err) = preview.set_value(key.as_str(), &value) {
+                            tracing::warn!("Setting {key} could not be copied: {err}");
+                        }
+                    }
+                }
+                // The lab build must never autosave into an existing notebook.
+                preview.set_boolean("autosave", false).ok()?;
+                Some(preview)
             });
 
             Self { app_settings }
@@ -171,7 +186,7 @@ impl Default for RnApp {
 impl RnApp {
     pub(crate) fn new() -> Self {
         glib::Object::builder()
-            .property("application-id", config::APP_ID)
+            .property("application-id", "com.github.flxzt.rnote.Labortest")
             .property("resource-base-path", config::APP_IDPATH)
             .property("flags", gio::ApplicationFlags::HANDLES_OPEN)
             .property("register-session", true)

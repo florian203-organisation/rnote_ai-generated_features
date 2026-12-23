@@ -1,4 +1,5 @@
 // Modules
+mod nodes;
 mod penevents;
 
 // Imports
@@ -81,6 +82,8 @@ impl Default for SelectorState {
 
 #[derive(Clone, Debug)]
 pub struct Selector {
+    nodes: Option<StrokeKey>,
+    node_drag: Option<nodes::Drag>,
     pub(super) state: SelectorState,
     pos: Option<na::Vector2<f64>>,
 }
@@ -90,6 +93,8 @@ impl Default for Selector {
         Self {
             state: Default::default(),
             pos: None,
+            nodes: None,
+            node_drag: None,
         }
     }
 }
@@ -112,6 +117,8 @@ impl PenBehaviour for Selector {
 
         let selection = engine_view.store.selection_keys_as_rendered();
 
+        self.node_drag = None;
+        self.nodes = self.nodes.filter(|key| selection.as_slice() == [*key]);
         self.state =
             if let Some(selection_bounds) = engine_view.store.bounds_for_strokes(&selection) {
                 SelectorState::ModifySelection {
@@ -134,6 +141,24 @@ impl PenBehaviour for Selector {
         now: Instant,
         engine_view: &mut EngineViewMut,
     ) -> (EventResult<PenProgress>, WidgetFlags) {
+        if self.node_drag.is_some() {
+            if matches!(event, PenEvent::Up { .. } | PenEvent::Proximity { .. }) {
+                return (
+                    EventResult {
+                        handled: true,
+                        propagate: rnote_compose::eventresult::EventPropagation::Stop,
+                        progress: PenProgress::InProgress,
+                    },
+                    self.finish_node(engine_view, now),
+                );
+            }
+            if !matches!(event, PenEvent::Down { .. }) {
+                self.node_drag = None;
+            }
+        }
+        if matches!(event, PenEvent::Cancel) {
+            self.nodes = None;
+        }
         match event {
             PenEvent::Down {
                 element,
@@ -275,7 +300,9 @@ impl PenBehaviour for Selector {
 impl DrawableOnDoc for Selector {
     fn bounds_on_doc(&self, engine_view: &EngineView) -> Option<Aabb> {
         let total_zoom = engine_view.camera.total_zoom();
-
+        if let Some(stroke) = self.node_stroke(engine_view.store) {
+            return Some(nodes::extent(stroke, total_zoom));
+        }
         match &self.state {
             SelectorState::Idle => None,
             SelectorState::Selecting { path } => {
@@ -311,6 +338,9 @@ impl DrawableOnDoc for Selector {
         cx: &mut piet_cairo::CairoRenderContext,
         engine_view: &EngineView,
     ) -> anyhow::Result<()> {
+        if let Some(stroke) = self.node_stroke(engine_view.store) {
+            return nodes::draw(stroke, cx, engine_view.camera.total_zoom());
+        }
         cx.save().map_err(|e| anyhow::anyhow!("{e:?}"))?;
         let total_zoom = engine_view.camera.total_zoom();
 

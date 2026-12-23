@@ -376,8 +376,8 @@ impl Engine {
             return None;
         }
         Some(
-            StrokeContent::default()
-                .with_strokes(self.store.get_strokes_arc(&selection_keys))
+            self.store
+                .fetch_stroke_content(&selection_keys)
                 .with_background(self.document.config.background),
         )
     }

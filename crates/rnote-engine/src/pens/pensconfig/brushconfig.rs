@@ -113,12 +113,15 @@ pub struct BrushConfig {
 }
 
 impl BrushConfig {
+    // A standard Rnote layer above handwriting, text and imported pages.
+    pub(crate) const MARKER_LAYER: StrokeLayer = StrokeLayer::UserLayer(1);
+    pub(crate) const MARKER_ALPHA: f64 = 0.30;
     pub const STROKE_WIDTH_MIN: f64 = 0.1;
     pub const STROKE_WIDTH_MAX: f64 = 500.0;
 
     pub(crate) fn layer_for_current_options(&self) -> StrokeLayer {
         match &self.style {
-            BrushStyle::Marker => StrokeLayer::Highlighter,
+            BrushStyle::Marker => Self::MARKER_LAYER,
             BrushStyle::Solid | BrushStyle::Textured => StrokeLayer::UserLayer(0),
         }
     }
@@ -129,10 +132,22 @@ impl BrushConfig {
         self.textured_options.seed = seed;
     }
 
+    pub fn stroke_width(&self) -> f64 {
+        match self.style {
+            BrushStyle::Marker => self.marker_options.stroke_width,
+            BrushStyle::Solid => self.solid_options.stroke_width,
+            BrushStyle::Textured => self.textured_options.stroke_width,
+        }
+    }
+
     pub(crate) fn style_for_current_options(&self) -> Style {
         match &self.style {
             BrushStyle::Marker => {
-                let MarkerOptions(options) = self.marker_options.clone();
+                let MarkerOptions(mut options) = self.marker_options.clone();
+                if let Some(color) = &mut options.stroke_color {
+                    color.a = color.a.min(Self::MARKER_ALPHA);
+                }
+                options.pressure_curve = PressureCurve::Const;
 
                 Style::Smooth(options)
             }

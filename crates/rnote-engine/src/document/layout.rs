@@ -25,6 +25,8 @@ pub enum Layout {
     SemiInfinite,
     #[serde(rename = "infinite")]
     Infinite,
+    #[serde(rename = "fixed_with_margin")]
+    FixedWithMargin,
 }
 
 impl Default for Layout {
@@ -51,6 +53,7 @@ impl std::str::FromStr for Layout {
             "continuous-vertical" => Ok(Self::ContinuousVertical),
             "semi-infinite" => Ok(Self::SemiInfinite),
             "infinite" => Ok(Self::Infinite),
+            "fixed-with-margin" => Ok(Self::FixedWithMargin),
             s => Err(anyhow::anyhow!(
                 "Layout from_string failed, invalid name: {s}"
             )),
@@ -65,6 +68,7 @@ impl Display for Layout {
             Layout::ContinuousVertical => write!(f, "continuous-vertical"),
             Layout::SemiInfinite => write!(f, "semi-infinite"),
             Layout::Infinite => write!(f, "infinite"),
+            Layout::FixedWithMargin => write!(f, "fixed-with-margin"),
         }
     }
 }
@@ -72,6 +76,14 @@ impl Display for Layout {
 impl Layout {
     /// checks if the layout is constrained in the horizontal direction
     pub fn is_fixed_width(&self) -> bool {
-        matches!(self, Layout::FixedSize | Layout::ContinuousVertical)
+        self.is_paged() || *self == Layout::ContinuousVertical
+    }
+
+    pub fn is_paged(self) -> bool {
+        matches!(self, Self::FixedSize | Self::FixedWithMargin)
+    }
+
+    pub fn writable_margin(self) -> bool {
+        self == Self::FixedWithMargin
     }
 }

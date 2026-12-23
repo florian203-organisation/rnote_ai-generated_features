@@ -234,12 +234,20 @@ impl RnAppWindow {
             }
         }
 
+        // Start highlights in yellow without changing the saved handwriting color.
+        self.engine_config()
+            .write()
+            .pens_config
+            .brush_config
+            .marker_options
+            .stroke_color = Some(Color::new(1.0, 0.86, 0.0, 1.0));
         // An initial tab (canvas).
         self.add_initial_tab();
 
         // Anything that needs to be done right before showing the appwindow
 
         self.refresh_ui();
+        crate::slot_widths::setup(self);
     }
 
     fn setup_icon_theme(&self) {
@@ -313,7 +321,7 @@ impl RnAppWindow {
             canvas.queue_resize();
         }
         if widget_flags.deselect_color_setters {
-            self.overlays().colorpicker().deselect_setters();
+            self.overlays().colorpicker().prepare_for_selection();
         }
         if let Some(hide_undo) = widget_flags.hide_undo {
             self.overlays()
@@ -539,7 +547,9 @@ impl RnAppWindow {
                 .remove_css_class("unsaved_changes");
         }
 
-        self.main_header().main_title().set_title(&title);
+        self.main_header()
+            .main_title()
+            .set_title(&format!("Labortest · {title}"));
         self.main_header().main_title().set_subtitle(&subtitle);
     }
 
@@ -710,6 +720,7 @@ impl RnAppWindow {
         self.sidebar().settings_panel().refresh_ui(self);
 
         if let Some(canvas) = canvas {
+            self.overlays().sync_laser(&canvas);
             self.refresh_titles(&canvas);
 
             // Avoids already borrowed
@@ -740,13 +751,13 @@ impl RnAppWindow {
             // Current pen
             match pen_style {
                 PenStyle::Brush => {
-                    self.overlays().penpicker().brush_toggle().set_active(true);
+                    let style = self.engine_config().read().pens_config.brush_config.style;
+                    self.overlays().penpicker().sync_brush(style);
                     self.overlays()
                         .penssidebar()
                         .sidebar_stack()
                         .set_visible_child_name("brush_page");
 
-                    let style = self.engine_config().read().pens_config.brush_config.style;
                     match style {
                         BrushStyle::Marker => {
                             let stroke_color = self
@@ -909,7 +920,8 @@ impl RnAppWindow {
                         .set_visible_child_name("selector_page");
                 }
                 PenStyle::Tools => {
-                    self.overlays().penpicker().tools_toggle().set_active(true);
+                    let style = self.engine_config().read().pens_config.tools_config.style;
+                    self.overlays().penpicker().sync_tool(style);
                     self.overlays()
                         .penssidebar()
                         .sidebar_stack()

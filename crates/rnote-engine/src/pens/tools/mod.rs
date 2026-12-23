@@ -5,7 +5,7 @@ mod verticalspace;
 mod zoom;
 
 // Re-Exports
-use laser::LaserTool;
+pub use laser::LaserTool;
 use offsetcamera::OffsetCameraTool;
 use verticalspace::VerticalSpaceTool;
 use zoom::ZoomTool;
@@ -39,7 +39,6 @@ pub struct Tools {
     verticalspace_tool: VerticalSpaceTool,
     offsetcamera_tool: OffsetCameraTool,
     zoom_tool: ZoomTool,
-    laser_tool: LaserTool,
 }
 
 impl PenBehaviour for Tools {
@@ -72,14 +71,11 @@ impl PenBehaviour for Tools {
             }
             ToolStyle::OffsetCamera => self.offsetcamera_tool.handle_event(event, now, engine_view),
             ToolStyle::Zoom => self.zoom_tool.handle_event(event, now, engine_view),
-            ToolStyle::Laser => self.laser_tool.handle_event(event, now, engine_view),
-        }
-    }
-
-    fn handle_animation_frame(&mut self, engine_view: &mut EngineViewMut) {
-        match engine_view.config.pens_config.tools_config.style {
-            ToolStyle::Laser => self.laser_tool.handle_animation_frame(engine_view),
-            _ => {}
+            ToolStyle::Laser => {
+                engine_view
+                    .laser
+                    .handle_event(event, now, engine_view.config.laser_delay())
+            }
         }
     }
 }
@@ -90,7 +86,7 @@ impl DrawableOnDoc for Tools {
             ToolStyle::VerticalSpace => self.verticalspace_tool.bounds_on_doc(engine_view),
             ToolStyle::OffsetCamera => self.offsetcamera_tool.bounds_on_doc(engine_view),
             ToolStyle::Zoom => self.zoom_tool.bounds_on_doc(engine_view),
-            ToolStyle::Laser => self.laser_tool.bounds_on_doc(engine_view),
+            ToolStyle::Laser => None,
         }
     }
 
@@ -111,9 +107,7 @@ impl DrawableOnDoc for Tools {
             ToolStyle::Zoom => {
                 self.zoom_tool.draw_on_doc(cx, engine_view)?;
             }
-            ToolStyle::Laser => {
-                self.laser_tool.draw_on_doc(cx, engine_view)?;
-            }
+            ToolStyle::Laser => {}
         }
 
         cx.restore().map_err(|e| anyhow::anyhow!("{e:?}"))?;

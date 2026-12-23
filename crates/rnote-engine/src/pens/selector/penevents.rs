@@ -26,6 +26,18 @@ impl Selector {
         let mut widget_flags = WidgetFlags::default();
         self.pos = Some(element.pos);
 
+        if self.node_down(element.pos, engine_view) {
+            widget_flags.redraw = true;
+            return (
+                EventResult {
+                    handled: true,
+                    propagate: EventPropagation::Stop,
+                    progress: PenProgress::InProgress,
+                },
+                widget_flags,
+            );
+        }
+
         let event_result = match &mut self.state {
             SelectorState::Idle => {
                 // Deselect on start
@@ -428,59 +440,67 @@ impl Selector {
             SelectorState::Selecting { path } => {
                 let mut progress = PenProgress::Finished;
 
-                let new_selection = match engine_view.config.pens_config.selector_config.style {
-                    SelectorStyle::Polygon => {
-                        if path.len() >= 3 {
-                            engine_view
-                                .store
-                                .strokes_hitboxes_contained_in_path_polygon(
+                let tap = path.first().filter(|first| {
+                    path.iter()
+                        .all(|p| (first.pos - p.pos).norm() * engine_view.camera.total_zoom() <= 7.)
+                });
+                self.nodes = tap.and_then(|p| super::nodes::find(engine_view, p.pos));
+                let new_selection = if let Some(key) = self.nodes {
+                    vec![key]
+                } else {
+                    match engine_view.config.pens_config.selector_config.style {
+                        SelectorStyle::Polygon => {
+                            if path.len() >= 3 {
+                                engine_view
+                                    .store
+                                    .strokes_hitboxes_contained_in_path_polygon(
+                                        path,
+                                        engine_view.camera.viewport(),
+                                    )
+                            } else {
+                                vec![]
+                            }
+                        }
+                        SelectorStyle::Rectangle => {
+                            if let Some(first) = path.first()
+                                && let Some(last) = path.last()
+                            {
+                                let aabb = Aabb::new_positive(first.pos.into(), last.pos.into());
+                                engine_view.store.strokes_hitboxes_contained_in_aabb(
+                                    aabb,
+                                    engine_view.camera.viewport(),
+                                )
+                            } else {
+                                vec![]
+                            }
+                        }
+                        SelectorStyle::Single => {
+                            if let Some(key) = path.last().and_then(|last| {
+                                engine_view
+                                    .store
+                                    .stroke_hitboxes_contain_coord(
+                                        engine_view.camera.viewport(),
+                                        last.pos,
+                                    )
+                                    .pop()
+                            }) {
+                                vec![key]
+                            } else {
+                                vec![]
+                            }
+                        }
+                        SelectorStyle::IntersectingPath => {
+                            if path.len() >= 3 {
+                                engine_view.store.strokes_hitboxes_intersect_path(
                                     path,
                                     engine_view.camera.viewport(),
                                 )
-                        } else {
-                            vec![]
-                        }
-                    }
-                    SelectorStyle::Rectangle => {
-                        if let Some(first) = path.first()
-                            && let Some(last) = path.last()
-                        {
-                            let aabb = Aabb::new_positive(first.pos.into(), last.pos.into());
-                            engine_view.store.strokes_hitboxes_contained_in_aabb(
-                                aabb,
-                                engine_view.camera.viewport(),
-                            )
-                        } else {
-                            vec![]
-                        }
-                    }
-                    SelectorStyle::Single => {
-                        if let Some(key) = path.last().and_then(|last| {
-                            engine_view
-                                .store
-                                .stroke_hitboxes_contain_coord(
-                                    engine_view.camera.viewport(),
-                                    last.pos,
-                                )
-                                .pop()
-                        }) {
-                            vec![key]
-                        } else {
-                            vec![]
-                        }
-                    }
-                    SelectorStyle::IntersectingPath => {
-                        if path.len() >= 3 {
-                            engine_view.store.strokes_hitboxes_intersect_path(
-                                path,
-                                engine_view.camera.viewport(),
-                            )
-                        } else {
-                            vec![]
+                            } else {
+                                vec![]
+                            }
                         }
                     }
                 };
-
                 if !new_selection.is_empty() {
                     engine_view.store.set_selected_keys(&new_selection, true);
 

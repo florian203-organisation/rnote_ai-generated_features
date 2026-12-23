@@ -230,7 +230,14 @@ impl ObjectImpl for RnAppWindow {
                         .expect("The value needs to be of type `Variant`"),
                 )
                 .unwrap();
-                self.pen_style.replace(pen_style);
+                let previous = self.pen_style.replace(pen_style);
+                if previous != pen_style
+                    && (previous == PenStyle::Selector || pen_style == PenStyle::Selector)
+                {
+                    // A swatch used to recolor a selection must be clickable immediately
+                    // when switching back to a brush with its own width.
+                    obj.overlays().colorpicker().deselect_setters();
+                }
                 if let Some(canvas) = obj.active_tab_canvas() {
                     // don't change the style if the current style with override is already the same
                     // (e.g. when switched to from the pen button, not by clicking the pen page)

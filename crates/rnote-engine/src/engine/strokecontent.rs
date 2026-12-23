@@ -2,6 +2,7 @@
 use crate::Drawable;
 use crate::Svg;
 use crate::document::Background;
+use crate::store::chrono_comp::StrokeLayer;
 use crate::strokes::Stroke;
 use p2d::bounding_volume::{Aabb, BoundingVolume};
 use rnote_compose::shapes::Shapeable;
@@ -17,6 +18,10 @@ use tracing::warn;
 pub struct StrokeContent {
     #[serde(rename = "strokes")]
     pub strokes: Vec<Arc<Stroke>>,
+    /// Optional per-stroke layer for editable selections. Older clipboard
+    /// data has no layers and keeps using each stroke's default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<StrokeLayer>,
     #[serde(rename = "bounds")]
     pub bounds: Option<Aabb>,
     #[serde(rename = "background")]
@@ -33,6 +38,7 @@ impl StrokeContent {
     }
 
     pub fn with_strokes(mut self, strokes: Vec<Arc<Stroke>>) -> Self {
+        self.layers.clear();
         self.strokes = strokes;
         self
     }

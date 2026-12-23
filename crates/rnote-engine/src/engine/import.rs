@@ -317,7 +317,10 @@ impl Engine {
                 .fold(na::Vector2::<f64>::zeros(), |acc, x| acc.maxs(&x));
             self.document.config.format.set_width(max_size[0]);
             self.document.config.format.set_height(max_size[1]);
-            widget_flags |= self.set_doc_layout(Layout::FixedSize) | self.doc_resize_autoexpand()
+            if !self.document.config.layout.writable_margin() {
+                widget_flags |= self.set_doc_layout(Layout::FixedSize);
+            }
+            widget_flags |= self.doc_resize_autoexpand();
         }
 
         let inserted = strokes

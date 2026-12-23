@@ -24,6 +24,27 @@ mod imp {
         #[template_child]
         pub(crate) toolbar_overlay: TemplateChild<Overlay>,
         #[template_child]
+        pub(crate) ruler: TemplateChild<crate::ruler::RnRuler>,
+        #[template_child]
+        pub(crate) sticker_target: TemplateChild<gtk4::DrawingArea>,
+        #[template_child]
+        pub(crate) sticker_hint: TemplateChild<gtk4::Box>,
+        #[template_child]
+        pub(crate) sticker_preview: TemplateChild<gtk4::Box>,
+        #[template_child]
+        pub(crate) sticker_name: TemplateChild<gtk4::Label>,
+        #[template_child]
+        pub(crate) sticker_cancel: TemplateChild<gtk4::Button>,
+        pub(crate) pending_sticker: RefCell<Option<rnote_engine::engine::StrokeContent>>,
+        #[template_child]
+        pub(crate) laser_controls: TemplateChild<gtk4::Box>,
+        #[template_child]
+        pub(crate) laser_lock: TemplateChild<gtk4::Button>,
+        #[template_child]
+        pub(crate) laser_unlock: TemplateChild<gtk4::Button>,
+        #[template_child]
+        pub(crate) laser_groups: TemplateChild<gtk4::MenuButton>,
+        #[template_child]
         pub(crate) toast_overlay: TemplateChild<adw::ToastOverlay>,
         #[template_child]
         pub(crate) progressbar: TemplateChild<ProgressBar>,
@@ -48,6 +69,7 @@ mod imp {
         type ParentType = Widget;
 
         fn class_init(klass: &mut Self::Class) {
+            crate::ruler::RnRuler::static_type();
             klass.bind_template();
         }
 
@@ -104,6 +126,10 @@ impl RnOverlays {
         glib::Object::new()
     }
 
+    pub(crate) fn ruler(&self) -> crate::ruler::RnRuler {
+        self.imp().ruler.get()
+    }
+
     pub(crate) fn penpicker(&self) -> RnPenPicker {
         self.imp().penpicker.get()
     }
@@ -138,6 +164,7 @@ impl RnOverlays {
 
     pub(crate) fn init(&self, appwindow: &RnAppWindow) {
         let imp = self.imp();
+        imp.ruler.setup_touch(&imp.toolbar_overlay);
         imp.colorpicker.get().init(appwindow);
         imp.penssidebar.get().init(appwindow);
         imp.penpicker.get().init(appwindow);
@@ -150,6 +177,125 @@ impl RnOverlays {
 
         self.setup_colorpicker(appwindow);
         self.setup_tabview(appwindow);
+        self.setup_laser_controls(appwindow);
+    }
+
+    pub(crate) fn sync_laser(&self, canvas: &crate::RnCanvas) {
+        let imp = self.imp();
+        let engine = canvas.engine_ref();
+        let laser = &engine.laser;
+        let pending = laser.has_pending();
+        let count = laser.locked_count();
+        imp.laser_lock.set_visible(pending);
+        imp.laser_lock.set_sensitive(!laser.drawing());
+        imp.laser_unlock.set_visible(!pending && count == 1);
+        imp.laser_groups.set_visible(!pending && count > 1);
+        imp.laser_controls.set_visible(pending || count > 0);
+    }
+
+    fn setup_laser_controls(&self, appwindow: &RnAppWindow) {
+        let imp = self.imp();
+        // Keep a single touch target at the bottom right, above the tool
+        // strip only when the two would otherwise overlap in a narrow window.
+        imp.toolbar_overlay.connect_get_child_position(clone!(
+            #[weak(rename_to=overlays)]
+            self,
+            #[upgrade_or]
+            None,
+            move |overlay, child| {
+                let imp = overlays.imp();
+                if child != imp.laser_controls.upcast_ref::<Widget>() {
+                    return None;
+                }
+                let (_, size) = child.preferred_size();
+                let (_, strip) = imp.penpicker.preferred_size();
+                let margin = imp.penpicker.margin_bottom();
+                let x = overlay.width() - size.width() - margin;
+                let mut y = overlay.height() - size.height() - margin;
+                if imp.penpicker.is_visible() && x < (overlay.width() + strip.width()) / 2 + 6 {
+                    y -= strip.height() + 6;
+                }
+                Some(gtk4::gdk::Rectangle::new(
+                    x.max(0),
+                    y.max(0),
+                    size.width(),
+                    size.height(),
+                ))
+            }
+        ));
+        imp.laser_lock.connect_clicked(clone!(
+            #[weak]
+            appwindow,
+            move |_| {
+                if let Some(canvas) = appwindow.active_tab_canvas() {
+                    canvas.engine_mut().laser.lock(std::time::Instant::now());
+                    appwindow.overlays().sync_laser(&canvas);
+                    canvas.queue_draw();
+                }
+            }
+        ));
+        imp.laser_unlock.connect_clicked(clone!(
+            #[weak]
+            appwindow,
+            move |_| {
+                if let Some(canvas) = appwindow.active_tab_canvas() {
+                    canvas.engine_mut().laser.unlock(Some(0));
+                    appwindow.overlays().sync_laser(&canvas);
+                    canvas.queue_draw();
+                }
+            }
+        ));
+        let menu = gtk4::Popover::new();
+        imp.laser_groups.set_popover(Some(&menu));
+        menu.connect_show(clone!(
+            #[weak]
+            appwindow,
+            move |menu| {
+                let Some(canvas) = appwindow.active_tab_canvas() else {
+                    return;
+                };
+                let count = canvas.engine_ref().laser.locked_count();
+                let list = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+                let heading = gtk4::Label::new(Some("Laserspuren entsperren"));
+                heading.add_css_class("heading");
+                heading.set_margin_bottom(6);
+                list.append(&heading);
+                for index in (0..count).rev().map(Some).chain([None]) {
+                    let label = match index {
+                        Some(i) if i + 1 == count => format!("Gruppe {} · zuletzt gesperrt", i + 1),
+                        Some(i) => format!("Gruppe {}", i + 1),
+                        None => "Alle entsperren".to_string(),
+                    };
+                    let button = gtk4::Button::with_label(&label);
+                    button.add_css_class("flat");
+                    button.connect_clicked(clone!(
+                        #[weak]
+                        canvas,
+                        #[weak]
+                        appwindow,
+                        #[weak]
+                        menu,
+                        move |_| {
+                            menu.popdown();
+                            if appwindow.active_tab_canvas().as_ref() == Some(&canvas) {
+                                canvas.engine_mut().laser.unlock(index);
+                                appwindow.overlays().sync_laser(&canvas);
+                                canvas.queue_draw();
+                            }
+                        }
+                    ));
+                    list.append(&button);
+                }
+                let scroller = gtk4::ScrolledWindow::builder()
+                    .child(&list)
+                    .hscrollbar_policy(gtk4::PolicyType::Never)
+                    .propagate_natural_width(true)
+                    .propagate_natural_height(true)
+                    .max_content_height(300)
+                    .build();
+                menu.set_child(Some(&scroller));
+            }
+        ));
     }
 
     fn setup_colorpicker(&self, appwindow: &RnAppWindow) {
@@ -173,16 +319,38 @@ impl RnOverlays {
                             appwindow.handle_widget_flags(widget_flags, &canvas);
                         }
                         PenStyle::Selector => {
+                            if canvas.engine_ref().nothing_selected() {
+                                return;
+                            }
                             let widget_flags = canvas
                                 .engine_mut()
                                 .change_selection_stroke_colors(stroke_color);
                             appwindow.handle_widget_flags(widget_flags, &canvas);
+                            return;
                         }
                         PenStyle::Brush | PenStyle::Shaper | PenStyle::Eraser | PenStyle::Tools => {
                         }
                     }
 
-                    // We have a global colorpicker, so we apply it to all styles
+                    if current_pen_style == PenStyle::Brush
+                        && appwindow
+                            .engine_config()
+                            .read()
+                            .pens_config
+                            .brush_config
+                            .style
+                            == rnote_engine::pens::pensconfig::brushconfig::BrushStyle::Marker
+                    {
+                        appwindow
+                            .engine_config()
+                            .write()
+                            .pens_config
+                            .brush_config
+                            .marker_options
+                            .stroke_color = Some(stroke_color);
+                        return;
+                    }
+                    // Share the writing color between all other pens.
                     appwindow
                         .engine_config()
                         .write()
@@ -206,9 +374,13 @@ impl RnOverlays {
 
                     match stroke_style {
                         PenStyle::Selector => {
+                            if canvas.engine_ref().nothing_selected() {
+                                return;
+                            }
                             let widget_flags =
                                 canvas.engine_mut().change_selection_fill_colors(fill_color);
                             appwindow.handle_widget_flags(widget_flags, &canvas);
+                            return;
                         }
                         PenStyle::Typewriter
                         | PenStyle::Brush

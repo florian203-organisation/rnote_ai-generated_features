@@ -1,233 +1,161 @@
-// Imports
-use super::ToolsState;
-use crate::engine::{EngineView, EngineViewMut};
+// Laser ink is an overlay owned by one open document. It never enters the
+// stroke store, the undo history or a saved/exported document.
+use crate::engine::EngineView;
 use crate::{DrawableOnDoc, WidgetFlags};
-use p2d::bounding_volume::Aabb;
-use p2d::bounding_volume::BoundingVolume;
+use p2d::bounding_volume::{Aabb, BoundingVolume};
 use piet::RenderContext;
-use rnote_compose::Constraints;
 use rnote_compose::PenPath;
-use rnote_compose::builders::PenPathCurvedBuilder;
-use rnote_compose::builders::buildable::Buildable;
-use rnote_compose::builders::buildable::BuilderCreator;
-use rnote_compose::builders::buildable::BuilderProgress;
 use rnote_compose::color;
 use rnote_compose::eventresult::{EventPropagation, EventResult};
 use rnote_compose::ext::AabbExt;
 use rnote_compose::penevent::{PenEvent, PenProgress};
-use rnote_compose::penpath::Element;
 use rnote_compose::penpath::Segment;
 use rnote_compose::shapes::Shapeable;
-use std::time::Duration;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct LaserTool {
-    state: ToolsState,
-    path_builder: Option<Box<dyn Buildable<Emit = Segment>>>,
-    pen_paths: Vec<PenPath>,
-    fade_start_time: Option<Instant>,
-    opacity: u8,
-}
-
-impl Default for LaserTool {
-    fn default() -> Self {
-        Self {
-            state: ToolsState::default(),
-            path_builder: None,
-            pen_paths: Vec::new(),
-            fade_start_time: None,
-            opacity: u8::MAX,
-        }
-    }
+    locked: Vec<Vec<PenPath>>,
+    pending: Vec<PenPath>,
+    deadline: Option<Instant>,
+    changed: bool,
 }
 
 impl LaserTool {
-    const FULL_FADE_DURATION: Duration = Duration::from_secs(1);
-
-    const OUTER_STROKE_WIDTH: f64 = 6.0;
-    const INNER_STROKE_WIDTH: f64 = 1.0;
-
-    const INNER_STROKE_COLOR: piet::Color = color::GNOME_BRIGHTS[1];
-    const OUTER_STROKE_COLOR: piet::Color = color::GNOME_REDS[1];
-
+    pub const DEFAULT_DELAY: Duration = Duration::from_millis(1500);
+    const FADE: Duration = Duration::from_millis(250);
+    fn opacity(&self, now: Instant) -> f64 {
+        let Some(deadline) = self.deadline else {
+            return 1.;
+        };
+        let t = (deadline.saturating_duration_since(now).as_secs_f64() / Self::FADE.as_secs_f64())
+            .min(1.);
+        t * t * (3. - 2. * t)
+    }
     const STYLE: piet::StrokeStyle = piet::StrokeStyle::new()
         .line_join(piet::LineJoin::Round)
         .line_cap(piet::LineCap::Round);
 
-    pub fn add_new_stroke(&mut self, element: Element) {
-        self.pen_paths.push(PenPath::new(element));
-        self.stop_fade();
+    pub fn locked_count(&self) -> usize {
+        self.locked.len()
     }
 
-    pub fn extend_last_stroke(&mut self, progress: BuilderProgress<Segment>) {
-        if let Some(last_stroke) = self.pen_paths.last_mut() {
-            match progress {
-                BuilderProgress::InProgress => {}
-                BuilderProgress::EmitContinue(segments) | BuilderProgress::Finished(segments) => {
-                    last_stroke.extend(segments);
-                }
-            };
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    pub fn drawing(&self) -> bool {
+        self.has_pending() && self.deadline.is_none()
+    }
+
+    fn expire(&mut self, now: Instant) {
+        if self.deadline.is_some_and(|end| now >= end) {
+            self.pending.clear();
+            self.deadline = None;
+            self.changed = true;
         }
     }
 
-    pub fn start_fade(&mut self, now: Instant) {
-        self.fade_start_time = Some(now);
+    // Use the existing canvas clock. Static laser ink needs no frame-by-frame
+    // repaint. A hidden tab also checks the deadline when it becomes visible.
+    pub fn tick(&mut self) -> bool {
+        let now = Instant::now();
+        self.expire(now);
+        std::mem::take(&mut self.changed) || self.opacity(now) < 1.
     }
 
-    pub fn stop_fade(&mut self) {
-        self.fade_start_time = None;
-        self.opacity = u8::MAX;
+    pub fn lock(&mut self, now: Instant) {
+        self.expire(now);
+        if self.deadline.take().is_some() {
+            self.locked.push(std::mem::take(&mut self.pending));
+            self.changed = true;
+        }
     }
 
-    /// Returns `Some(bool)` if the fade is in progress, otherwise `None`.
-    pub fn has_fully_faded(&self) -> Option<bool> {
-        self.fade_start_time
-            .map(|time| time.elapsed() >= LaserTool::FULL_FADE_DURATION)
+    pub fn unlock(&mut self, group: Option<usize>) {
+        match group {
+            Some(i) if i < self.locked.len() => {
+                self.locked.remove(i);
+            }
+            Some(_) => return,
+            None => self.locked.clear(),
+        }
+        self.changed = true;
     }
 
-    pub fn handle_event(
+    pub(crate) fn release(&mut self, now: Instant, delay: Duration) {
+        if self.drawing() {
+            self.deadline = Some(now + delay);
+            self.changed = true;
+        }
+    }
+
+    pub(super) fn handle_event(
         &mut self,
         event: PenEvent,
         now: Instant,
-        engine_view: &mut EngineViewMut,
+        delay: Duration,
     ) -> (EventResult<PenProgress>, WidgetFlags) {
-        let widget_flags = WidgetFlags::default();
-
-        let event_result = match (&mut self.state, &event) {
-            (ToolsState::Idle, PenEvent::Down { element, .. }) => {
-                self.add_new_stroke(*element);
-
-                self.path_builder = Some(Box::new(PenPathCurvedBuilder::start(*element, now)));
-                self.state = ToolsState::Active;
-
-                EventResult {
-                    handled: true,
-                    propagate: EventPropagation::Stop,
-                    progress: PenProgress::InProgress,
+        self.expire(now);
+        let progress = match event {
+            PenEvent::Down { element, .. } if element.pos.iter().all(|v| v.is_finite()) => {
+                if self.drawing() {
+                    let path = self.pending.last_mut().unwrap();
+                    let prev = path.segments.last().map(Segment::end).unwrap_or(path.start);
+                    if element.pos != prev.pos {
+                        path.segments.push(Segment::LineTo { end: element });
+                    }
+                } else {
+                    // A second pen-down before expiry continues this group, but
+                    // starts a separate line and cancels its old deadline.
+                    self.pending.push(PenPath::new(element));
+                    self.deadline = None;
+                    self.changed = true;
                 }
+                PenProgress::InProgress
             }
-            (ToolsState::Idle, _) => EventResult {
-                handled: false,
-                propagate: EventPropagation::Proceed,
-                progress: PenProgress::Idle,
-            },
-            (ToolsState::Active, PenEvent::Down { .. }) => {
-                if let Some(builder) = &mut self.path_builder {
-                    let builder_result = builder.handle_event(event, now, Constraints::default());
-
-                    self.extend_last_stroke(builder_result.progress);
-                }
-
-                EventResult {
-                    handled: true,
-                    propagate: EventPropagation::Stop,
-                    progress: PenProgress::InProgress,
-                }
+            PenEvent::Up { .. } | PenEvent::Cancel | PenEvent::Proximity { .. }
+                if self.drawing() =>
+            {
+                self.release(now, delay);
+                PenProgress::Finished
             }
-            (ToolsState::Active, PenEvent::Up { .. }) => {
-                if let Some(builder) = &mut self.path_builder {
-                    let builder_result = builder.handle_event(event, now, Constraints::default());
-
-                    self.extend_last_stroke(builder_result.progress);
-                    self.start_fade(now);
-
-                    engine_view.animation.claim_frame();
-                }
-
-                self.reset(false);
-
-                EventResult {
-                    handled: true,
-                    propagate: EventPropagation::Stop,
-                    progress: PenProgress::Finished,
-                }
+            _ => {
+                return (
+                    EventResult {
+                        handled: false,
+                        propagate: EventPropagation::Proceed,
+                        progress: if self.drawing() {
+                            PenProgress::InProgress
+                        } else {
+                            PenProgress::Idle
+                        },
+                    },
+                    WidgetFlags::default(),
+                );
             }
-            (ToolsState::Active, PenEvent::Proximity { .. }) => EventResult {
-                handled: false,
-                propagate: EventPropagation::Proceed,
-                progress: PenProgress::InProgress,
-            },
-            (ToolsState::Active, PenEvent::KeyPressed { .. }) => EventResult {
-                handled: false,
-                propagate: EventPropagation::Proceed,
-                progress: PenProgress::InProgress,
-            },
-            (ToolsState::Active, PenEvent::Cancel) => {
-                self.reset(true);
-
-                EventResult {
-                    handled: true,
-                    propagate: EventPropagation::Stop,
-                    progress: PenProgress::Finished,
-                }
-            }
-            (ToolsState::Active, PenEvent::Text { .. }) => EventResult {
-                handled: false,
-                propagate: EventPropagation::Proceed,
-                progress: PenProgress::InProgress,
-            },
         };
-
-        (event_result, widget_flags)
+        (
+            EventResult {
+                handled: true,
+                propagate: EventPropagation::Stop,
+                progress,
+            },
+            WidgetFlags::default(),
+        )
     }
 
-    pub fn handle_animation_frame(&mut self, engine_view: &mut EngineViewMut) {
-        let Some(faded) = self.has_fully_faded() else {
-            return;
-        };
-
-        if faded {
-            self.reset(true);
-        } else {
-            if !engine_view.config.optimize_epd {
-                let transparency = self
-                    .fade_start_time
-                    .unwrap() // Never fails because `has_fully_faded` has not returned `None`.
-                    .elapsed()
-                    .div_duration_f64(Self::FULL_FADE_DURATION)
-                    .clamp(0.0, 1.0);
-
-                self.opacity = ((1.0 - transparency) * 255.0) as u8;
-            }
-
-            engine_view.animation.claim_frame();
-        }
-    }
-
-    fn reset(&mut self, clear: bool) {
-        self.state = ToolsState::Idle;
-        self.path_builder = None;
-
-        if clear {
-            self.pen_paths.clear();
-            self.stop_fade();
-        }
+    fn paths(&self) -> impl Iterator<Item = &PenPath> {
+        self.locked.iter().flatten().chain(&self.pending)
     }
 }
 
 impl DrawableOnDoc for LaserTool {
     fn bounds_on_doc(&self, engine_view: &EngineView) -> Option<Aabb> {
-        if self.has_fully_faded() == Some(true) {
-            return None;
-        }
-
-        let strokes = self.pen_paths.iter();
-
-        strokes
-            .fold(None, |acc: Option<Aabb>, stroke| {
-                let bounds = stroke.bounds();
-
-                match acc {
-                    Some(acc) => Some(acc.merged(&bounds)),
-                    None => Some(bounds),
-                }
-            })
-            .map(|bounds| {
-                bounds.extend_by(na::Vector2::repeat(
-                    Self::OUTER_STROKE_WIDTH / engine_view.camera.total_zoom(),
-                ))
-            })
+        self.paths()
+            .map(|p| p.bounds())
+            .reduce(|a, b| a.merged(&b))
+            .map(|b| b.extend_by(na::Vector2::repeat(8. / engine_view.camera.total_zoom())))
     }
 
     fn draw_on_doc(
@@ -235,29 +163,38 @@ impl DrawableOnDoc for LaserTool {
         cx: &mut piet_cairo::CairoRenderContext,
         engine_view: &EngineView,
     ) -> anyhow::Result<()> {
-        cx.save().map_err(|e| anyhow::anyhow!("{e:?}"))?;
-
-        let total_zoom = engine_view.camera.total_zoom();
-
-        for pen_path in &self.pen_paths {
-            let bez_path = pen_path.to_kurbo_flattened(0.5);
-
-            cx.stroke_styled(
-                &bez_path,
-                &Self::OUTER_STROKE_COLOR.with_a8(self.opacity),
-                Self::OUTER_STROKE_WIDTH / total_zoom,
-                &LaserTool::STYLE,
-            );
-
-            cx.stroke_styled(
-                &bez_path,
-                &Self::INNER_STROKE_COLOR.with_a8(self.opacity),
-                Self::INNER_STROKE_WIDTH / total_zoom,
-                &LaserTool::STYLE,
-            );
+        let scale = 1. / engine_view.camera.total_zoom();
+        let alpha = self.opacity(Instant::now());
+        let locked = self.locked.iter().flatten().map(|p| (p, 1.));
+        for (path, opacity) in locked.chain(self.pending.iter().map(|p| (p, alpha))) {
+            let line = path.outline_path();
+            for (width, color) in [(6., color::GNOME_REDS[1]), (1.4, color::GNOME_BRIGHTS[1])] {
+                let color = color.with_alpha(opacity);
+                if path.segments.is_empty() {
+                    cx.fill(
+                        kurbo::Circle::new(
+                            (path.start.pos.x, path.start.pos.y),
+                            width * 0.5 * scale,
+                        ),
+                        &color,
+                    );
+                } else {
+                    cx.stroke_styled(&line, &color, width * scale, &Self::STYLE);
+                }
+            }
         }
-
-        cx.restore().map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        if self.drawing() {
+            let path = self.pending.last().unwrap();
+            let pos = path
+                .segments
+                .last()
+                .map(Segment::end)
+                .unwrap_or(path.start)
+                .pos;
+            for (radius, color) in [(5., color::GNOME_REDS[1]), (2.5, color::GNOME_BRIGHTS[1])] {
+                cx.fill(kurbo::Circle::new((pos.x, pos.y), radius * scale), &color);
+            }
+        }
         Ok(())
     }
 }

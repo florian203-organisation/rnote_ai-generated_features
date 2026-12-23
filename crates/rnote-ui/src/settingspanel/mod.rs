@@ -37,6 +37,18 @@ mod imp {
         #[template_child]
         pub(crate) general_autosave_row: TemplateChild<adw::SwitchRow>,
         #[template_child]
+        pub(crate) held_shape_snap_row: TemplateChild<adw::SwitchRow>,
+        #[template_child]
+        pub(crate) laser_delay_row: TemplateChild<adw::SpinRow>,
+        #[template_child]
+        pub(crate) show_marker_row: TemplateChild<adw::SwitchRow>,
+        #[template_child]
+        pub(crate) show_laser_row: TemplateChild<adw::SwitchRow>,
+        #[template_child]
+        pub(crate) show_ruler_row: TemplateChild<adw::SwitchRow>,
+        #[template_child]
+        pub(crate) show_sticker_row: TemplateChild<adw::SwitchRow>,
+        #[template_child]
         pub(crate) general_autosave_interval_secs_row: TemplateChild<adw::SpinRow>,
         #[template_child]
         pub(crate) general_show_scrollbars_row: TemplateChild<adw::SwitchRow>,
@@ -394,6 +406,178 @@ impl RnSettingsPanel {
         self.imp().general_show_scrollbars_row.clone()
     }
 
+    pub(crate) fn held_shape_snap_row(&self) -> adw::SwitchRow {
+        self.imp().held_shape_snap_row.get()
+    }
+
+    fn setup_tool_visibility(&self, appwindow: &RnAppWindow) {
+        let imp = self.imp();
+        let picker = appwindow.overlays().penpicker();
+        let buttons = picker.imp();
+        let rows = [
+            &imp.show_marker_row,
+            &imp.show_laser_row,
+            &imp.show_ruler_row,
+            &imp.show_sticker_row,
+        ];
+        let widgets = [
+            buttons.marker_toggle.upcast_ref::<Widget>(),
+            buttons.laser_toggle.upcast_ref::<Widget>(),
+            buttons.ruler_toggle.upcast_ref::<Widget>(),
+            buttons.sticker_button.upcast_ref::<Widget>(),
+        ];
+        let prefs = crate::penpicker::lab_file("werkzeuge.json")
+            .ok()
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|bytes| serde_json::from_slice::<[bool; 4]>(&bytes).ok())
+            .unwrap_or([true; 4]);
+        for ((row, widget), visible) in rows.into_iter().zip(widgets).zip(prefs) {
+            row.set_active(visible);
+            row.bind_property("active", widget, "visible")
+                .sync_create()
+                .build();
+            row.connect_active_notify(clone!(
+                #[weak]
+                appwindow,
+                #[weak(rename_to=panel)]
+                self,
+                move |_| {
+                    let imp = panel.imp();
+                    let states = [
+                        imp.show_marker_row.is_active(),
+                        imp.show_laser_row.is_active(),
+                        imp.show_ruler_row.is_active(),
+                        imp.show_sticker_row.is_active(),
+                    ];
+                    let picker = appwindow.overlays().penpicker();
+                    let buttons = picker.imp();
+                    if !states[2] {
+                        buttons.ruler_toggle.set_active(false);
+                    }
+                    if (!states[0] && buttons.marker_toggle.is_active())
+                        || (!states[1] && buttons.laser_toggle.is_active())
+                    {
+                        buttons.brush_toggle.set_active(true);
+                    }
+                    if let Err(e) = crate::penpicker::lab_file("werkzeuge.json").and_then(|path| {
+                        glib::file_set_contents(path, &serde_json::to_vec(&states)?)?;
+                        Ok(())
+                    }) {
+                        tracing::warn!("Werkzeugleiste: {e}");
+                        appwindow
+                            .overlays()
+                            .dispatch_toast_error("Die Sichtbarkeit gilt nur für diese Sitzung.");
+                    }
+                }
+            ));
+        }
+    }
+
+    fn setup_laser_delay(&self, appwindow: &RnAppWindow) {
+        let row = self.imp().laser_delay_row.get();
+        let path = if cfg!(test) {
+            Some(glib::user_config_dir().join("laser-test.json"))
+        } else {
+            std::env::current_exe()
+                .ok()
+                .filter(|p| p.file_name().and_then(|n| n.to_str()) == Some("Rnote-Labortest"))
+                .map(|p| p.with_file_name("laser.json"))
+        };
+        let seconds = path
+            .as_ref()
+            .filter(|p| !p.is_symlink())
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|bytes| serde_json::from_slice::<f64>(&bytes).ok())
+            .filter(|v| (0.5..=60.).contains(v))
+            .unwrap_or(rnote_engine::pens::tools::LaserTool::DEFAULT_DELAY.as_secs_f64());
+        row.set_value(seconds);
+        appwindow.engine_config().write().laser_delay_secs = Some(seconds);
+        row.connect_value_notify(clone!(
+            #[weak]
+            appwindow,
+            move |row| {
+                let seconds = (row.value() * 10.).round() / 10.;
+                if appwindow.engine_config().read().laser_delay_secs == Some(seconds) {
+                    return;
+                }
+                for win in appwindow
+                    .app()
+                    .windows()
+                    .into_iter()
+                    .filter_map(|w| w.downcast::<RnAppWindow>().ok())
+                {
+                    win.engine_config().write().laser_delay_secs = Some(seconds);
+                    win.sidebar()
+                        .settings_panel()
+                        .imp()
+                        .laser_delay_row
+                        .set_value(seconds);
+                }
+                if let Some(path) = path.as_ref()
+                    && (path.is_symlink()
+                        || glib::file_set_contents(path, seconds.to_string().as_bytes()).is_err())
+                {
+                    appwindow.overlays().dispatch_toast_text(
+                        "Die Anzeigedauer gilt nur für diese Sitzung. Speichern fehlgeschlagen.",
+                        Some(std::time::Duration::from_secs(4)),
+                    );
+                }
+            }
+        ));
+    }
+
+    // Keep this preference beside the lab build, outside Rnote's regular profile.
+    fn setup_held_shape_snap(&self, appwindow: &RnAppWindow) {
+        let row = self.held_shape_snap_row();
+        let path = if cfg!(test) {
+            Some(glib::user_config_dir().join("winkel-test.json"))
+        } else {
+            std::env::current_exe()
+                .ok()
+                .filter(|p| p.file_name().and_then(|n| n.to_str()) == Some("Rnote-Labortest"))
+                .map(|p| p.with_file_name("winkel.json"))
+        };
+        let enabled = path
+            .as_ref()
+            .filter(|p| !p.is_symlink())
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|bytes| serde_json::from_slice::<bool>(&bytes).ok())
+            .unwrap_or(true);
+        row.set_active(enabled);
+        appwindow.engine_config().write().disable_held_shape_snap = !enabled;
+        row.connect_active_notify(clone!(
+            #[weak]
+            appwindow,
+            move |row| {
+                let enabled = row.is_active();
+                if appwindow.engine_config().read().disable_held_shape_snap == !enabled {
+                    return;
+                }
+                for win in appwindow
+                    .app()
+                    .windows()
+                    .into_iter()
+                    .filter_map(|w| w.downcast::<RnAppWindow>().ok())
+                {
+                    win.engine_config().write().disable_held_shape_snap = !enabled;
+                    win.sidebar()
+                        .settings_panel()
+                        .held_shape_snap_row()
+                        .set_active(enabled);
+                }
+                if let Some(path) = path.as_ref()
+                    && (path.is_symlink()
+                        || glib::file_set_contents(path, enabled.to_string().as_bytes()).is_err())
+                {
+                    appwindow.overlays().dispatch_toast_text(
+                        "Die Winkeleinstellung konnte nur für diese Sitzung übernommen werden.",
+                        Some(std::time::Duration::from_secs(4)),
+                    );
+                }
+            }
+        ));
+    }
+
     pub(crate) fn general_inertial_scrolling_row(&self) -> adw::SwitchRow {
         self.imp().general_inertial_scrolling_row.clone()
     }
@@ -588,6 +772,9 @@ impl RnSettingsPanel {
                 }
             ));
 
+        self.setup_held_shape_snap(appwindow);
+        self.setup_laser_delay(appwindow);
+        self.setup_tool_visibility(appwindow);
         imp.general_optimize_epd_row
             .bind_property(
                 "active",
@@ -932,7 +1119,7 @@ impl RnSettingsPanel {
                         .main_header()
                         .canvasmenu()
                         .fixedsize_quickactions_box()
-                        .set_sensitive(document_layout == Layout::FixedSize);
+                        .set_sensitive(document_layout.is_paged());
 
                     if canvas.engine_ref().document.config.layout != document_layout {
                         let mut widget_flags = canvas.engine_mut().set_doc_layout(document_layout);

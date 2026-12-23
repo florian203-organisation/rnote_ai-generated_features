@@ -160,6 +160,9 @@ impl PenHolder {
 
     /// Reinstall the pen for the current style.
     pub fn reinstall_pen_current_style(&mut self, engine_view: &mut EngineViewMut) -> WidgetFlags {
+        engine_view
+            .laser
+            .release(Instant::now(), engine_view.config.laser_delay());
         // first cancel the current pen
         let (_, mut widget_flags) =
             self.current_pen
@@ -191,6 +194,17 @@ impl PenHolder {
 
         if let Some(pen_mode) = pen_mode {
             widget_flags |= self.change_pen_mode(pen_mode, engine_view);
+        }
+
+        // Visible point handles belong to finger and mouse. A real pen tip
+        // starts an ink stroke at that exact position, even after a lasso tap.
+        if pen_mode == Some(PenMode::Pen)
+            && let PenEvent::Down { element, .. } = &event
+            && let Pen::Selector(selector) = &self.current_pen
+            && selector.tip_on_handle(engine_view, element.pos)
+        {
+            widget_flags |= self.change_style_override(None, engine_view);
+            widget_flags |= self.change_style(PenStyle::Brush, engine_view);
         }
 
         // Handle the event with the current pen

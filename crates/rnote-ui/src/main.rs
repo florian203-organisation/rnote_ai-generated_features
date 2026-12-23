@@ -23,11 +23,16 @@ pub(crate) mod filetype;
 pub(crate) mod globals;
 pub(crate) mod groupediconpicker;
 pub(crate) mod iconpicker;
+#[cfg(test)]
+mod lab_tests;
 pub(crate) mod mainheader;
 pub(crate) mod overlays;
 pub(crate) mod penpicker;
 pub(crate) mod penssidebar;
 pub(crate) mod settingspanel;
+mod ruler;
+mod slot_widths;
+mod stickers;
 pub(crate) mod sidebar;
 pub(crate) mod strokecontentpaintable;
 pub(crate) mod strokecontentpreview;

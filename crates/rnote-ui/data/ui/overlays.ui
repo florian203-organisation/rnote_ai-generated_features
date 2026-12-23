@@ -12,6 +12,62 @@
       <object class="GtkOverlay" id="toolbar_overlay">
         <property name="overflow">hidden</property>
         <child type="overlay">
+          <object class="RnRuler" id="ruler">
+            <property name="visible">false</property>
+            <property name="halign">fill</property>
+            <property name="valign">fill</property>
+            <property name="hexpand">true</property>
+            <property name="vexpand">true</property>
+          </object>
+        </child>
+        <child type="overlay">
+          <object class="GtkDrawingArea" id="sticker_target">
+            <property name="visible">false</property>
+            <property name="hexpand">true</property>
+            <property name="vexpand">true</property>
+          </object>
+        </child>
+        <child type="overlay">
+          <object class="GtkBox" id="sticker_hint">
+            <property name="visible">false</property>
+            <property name="halign">center</property>
+            <property name="valign">end</property>
+            <property name="margin-bottom">80</property>
+            <property name="spacing">10</property>
+            <style><class name="overlay_toolbar"/></style>
+            <child><object class="GtkBox" id="sticker_preview"/></child>
+            <child>
+              <object class="GtkBox">
+                <property name="orientation">vertical</property>
+                <property name="valign">center</property>
+                <property name="spacing">2</property>
+                <child>
+                  <object class="GtkLabel" id="sticker_name">
+                    <property name="ellipsize">end</property>
+                    <property name="max-width-chars">23</property>
+                    <property name="xalign">0</property>
+                    <style><class name="heading"/></style>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkLabel">
+                    <property name="label">Zum Einfügen aufs Blatt tippen</property>
+                    <style><class name="caption"/></style>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton" id="sticker_cancel">
+                <property name="valign">center</property>
+                <property name="icon-name">window-close-symbolic</property>
+                <property name="tooltip-text">Einfügen abbrechen (Esc)</property>
+                <style><class name="flat"/><class name="circular"/></style>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child type="overlay">
           <object class="GtkProgressBar" id="progressbar">
             <property name="halign">fill</property>
             <property name="valign">start</property>
@@ -112,6 +168,44 @@
                 </menu>
               </object>
             </property>
+          </object>
+        </child>
+        <child type="overlay">
+          <object class="GtkBox" id="laser_controls">
+            <property name="visible">false</property>
+            <property name="halign">end</property>
+            <property name="valign">end</property>
+            <style><class name="overlay_toolbar"/></style>
+            <child>
+              <object class="GtkButton" id="laser_lock">
+                <property name="icon-name">changes-allow-symbolic</property>
+                <property name="tooltip-text">Aktuelle Laserspur sperren</property>
+                <property name="width-request">40</property>
+                <property name="height-request">40</property>
+                <property name="focus-on-click">false</property>
+                <style><class name="suggested-action"/></style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton" id="laser_unlock">
+                <property name="icon-name">changes-prevent-symbolic</property>
+                <property name="tooltip-text">Laserspur entsperren und ausblenden</property>
+                <property name="width-request">40</property>
+                <property name="height-request">40</property>
+                <property name="focus-on-click">false</property>
+                <style><class name="flat"/></style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkMenuButton" id="laser_groups">
+                <property name="icon-name">changes-prevent-symbolic</property>
+                <property name="always-show-arrow">true</property>
+                <property name="tooltip-text">Gesperrte Laserspuren verwalten</property>
+                <property name="width-request">40</property>
+                <property name="height-request">40</property>
+                <style><class name="flat"/></style>
+              </object>
+            </child>
           </object>
         </child>
       </object>

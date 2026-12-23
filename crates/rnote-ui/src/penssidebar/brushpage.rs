@@ -280,6 +280,12 @@ impl RnBrushPage {
                     return;
                 };
 
+                let previous = appwindow
+                    .engine_config()
+                    .read()
+                    .pens_config
+                    .brush_config
+                    .style;
                 appwindow
                     .engine_config()
                     .write()
@@ -339,6 +345,12 @@ impl RnBrushPage {
                             .imp()
                             .brushstyle_menubutton
                             .set_icon_name("pen-brush-style-textured-symbolic");
+                    }
+                }
+                if previous != brush_style {
+                    appwindow.overlays().colorpicker().prepare_for_selection();
+                    if appwindow.pen_style() == rnote_engine::pens::PenStyle::Brush {
+                        appwindow.refresh_ui();
                     }
                 }
             }

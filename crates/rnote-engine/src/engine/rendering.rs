@@ -168,7 +168,6 @@ impl Engine {
         use crate::engine_view;
         use gtk4::prelude::*;
 
-        let doc_bounds = self.document.bounds();
         let viewport = self.camera.viewport();
         let camera_transform = self.camera.transform_for_gtk_snapshot();
 
@@ -178,8 +177,13 @@ impl Engine {
         self.draw_background_to_gtk_snapshot(snapshot)?;
         self.draw_format_borders_to_gtk_snapshot(snapshot)?;
         self.draw_origin_indicator_to_gtk_snapshot(snapshot)?;
+        let clip = if self.document.config.layout.writable_margin() {
+            viewport
+        } else {
+            self.document.bounds()
+        };
         self.store
-            .draw_strokes_to_gtk_snapshot(snapshot, doc_bounds, viewport);
+            .draw_strokes_to_gtk_snapshot(snapshot, clip, viewport);
         snapshot.restore();
         /*
                let cairo_cx = snapshot.append_cairo(&graphene::Rect::from_p2d_aabb(surface_bounds));
@@ -192,8 +196,17 @@ impl Engine {
                    self.camera.image_scale(),
                );
         */
-        self.penholder
-            .draw_on_doc_to_gtk_snapshot(snapshot, &engine_view!(self))?;
+        if let Some(nodes) = &self.direct_nodes {
+            nodes.draw_on_doc_to_gtk_snapshot(snapshot, &engine_view!(self))?;
+        } else {
+            self.penholder
+                .draw_on_doc_to_gtk_snapshot(snapshot, &engine_view!(self))?;
+        }
+
+        if self.laser.has_pending() || self.laser.locked_count() > 0 {
+            self.laser
+                .draw_on_doc_to_gtk_snapshot(snapshot, &engine_view!(self))?;
+        }
 
         if self.config.read().visual_debug {
             snapshot.save();

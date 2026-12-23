@@ -34,6 +34,10 @@ pub struct Document {
     pub width: f64,
     #[serde(rename = "height", with = "rnote_compose::serialize::f64_dp3")]
     pub height: f64,
+    // Optional scrolling limits only. Page size, export and saved format
+    // are independent of ink extending into the grey margin.
+    #[serde(skip)]
+    pub(crate) margin_ink: Option<Aabb>,
 }
 
 impl Default for Document {
@@ -44,6 +48,7 @@ impl Default for Document {
             y: 0.0,
             width: Format::default().width(),
             height: Format::default().height(),
+            margin_ink: None,
         }
     }
 }
@@ -99,6 +104,27 @@ impl Document {
         }
     }
 
+    fn refresh_margin(&mut self, store: &StrokeStore) -> bool {
+        let old = self.margin_ink;
+        let paper = self.bounds();
+        self.margin_ink = if self.config.layout.writable_margin() {
+            store
+                .bounds_for_strokes(&store.stroke_keys_unordered())
+                .filter(|bounds| {
+                    !paper.contains(bounds)
+                        && bounds
+                            .mins
+                            .iter()
+                            .chain(bounds.maxs.iter())
+                            .all(|v| v.is_finite())
+                })
+                .map(|bounds| paper.merged(&bounds))
+        } else {
+            None
+        };
+        self.margin_ink != old
+    }
+
     pub(crate) fn resize_to_fit_content(
         &mut self,
         store: &StrokeStore,
@@ -106,7 +132,7 @@ impl Document {
     ) -> WidgetFlags {
         let mut widget_flags = WidgetFlags::default();
         match self.config.layout {
-            Layout::FixedSize => {
+            Layout::FixedSize | Layout::FixedWithMargin => {
                 widget_flags.resize |= self.resize_doc_fixed_size_layout(store);
             }
             Layout::ContinuousVertical => {
@@ -121,6 +147,7 @@ impl Document {
                     self.resize_doc_infinite_layout(camera.viewport(), store, true);
             }
         }
+        widget_flags.resize |= self.refresh_margin(store);
         widget_flags
     }
 
@@ -131,7 +158,7 @@ impl Document {
     ) -> WidgetFlags {
         let mut widget_flags = WidgetFlags::default();
         match self.config.layout {
-            Layout::FixedSize => {
+            Layout::FixedSize | Layout::FixedWithMargin => {
                 // do not resize in fixed size mode, if wanted use resize_to_fit_content() for it.
             }
             Layout::ContinuousVertical => {
@@ -146,6 +173,7 @@ impl Document {
                     self.resize_doc_infinite_layout(camera.viewport(), store, true);
             }
         }
+        widget_flags.resize |= self.refresh_margin(store);
         widget_flags
     }
 
@@ -156,7 +184,7 @@ impl Document {
     ) -> WidgetFlags {
         let mut widget_flags = WidgetFlags::default();
         match self.config.layout {
-            Layout::FixedSize | Layout::ContinuousVertical => {
+            Layout::FixedSize | Layout::FixedWithMargin | Layout::ContinuousVertical => {
                 // not resizing in these modes, the size is not dependent on the camera
             }
             Layout::SemiInfinite => {
@@ -177,7 +205,7 @@ impl Document {
     ///
     /// Returns false when not in fixed-size layout.
     pub(crate) fn add_page_fixed_size(&mut self) -> bool {
-        if self.config.layout != Layout::FixedSize {
+        if !self.config.layout.is_paged() {
             return false;
         }
         let format_height = self.config.format.height();
@@ -190,7 +218,7 @@ impl Document {
     ///
     /// Returns false when not in fixed-size layout.
     pub(crate) fn remove_page_fixed_size(&mut self) -> bool {
-        if self.config.layout != Layout::FixedSize || self.height <= self.config.format.height() {
+        if !self.config.layout.is_paged() || self.height <= self.config.format.height() {
             return false;
         }
         self.height -= self.config.format.height();

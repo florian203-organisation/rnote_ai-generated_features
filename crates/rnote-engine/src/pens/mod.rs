@@ -1,5 +1,6 @@
 // Modules
 pub mod brush;
+mod held_shape;
 pub mod eraser;
 pub mod penbehaviour;
 pub mod penholder;
